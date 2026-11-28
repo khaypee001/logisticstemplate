@@ -1,6 +1,6 @@
 import { eq, and, desc, inArray } from 'drizzle-orm';
 import { db, schema } from '../src/db/index.ts';
-import { adminAuth } from '../src/lib/firebase-admin.ts';
+import { verifySupabaseToken } from '../src/lib/supabase-admin.ts';
 import { getOrCreateUser, generateCustomerCode } from '../src/db/users.ts';
 
 async function authenticateCaller(req) {
@@ -13,11 +13,11 @@ async function authenticateCaller(req) {
 
   const idToken = authHeader.slice(7).trim();
   try {
-    const claims = await adminAuth.verifyIdToken(idToken);
+    const claims = await verifySupabaseToken(idToken);
     return {
-      uid: claims.sub || claims.uid,
+      uid: claims.uid,
       email: claims.email || '',
-      emailVerified: Boolean(claims.email_verified),
+      emailVerified: claims.emailVerified,
       name: claims.name || '',
     };
   } catch {

@@ -6,6 +6,7 @@ import trackHandler from './api/track.js';
 import healthHandler from './api/health.js';
 import adminHandler from './api/admin.js';
 import portalHandler from './api/portal.js';
+import configHandler from './api/config.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,6 +21,7 @@ app.use(express.json({ limit: '1mb' }));
 app.post('/api/quote', quoteHandler);
 app.get('/api/track', trackHandler);
 app.get('/api/health', healthHandler);
+app.get('/api/config', configHandler);
 app.all('/api/admin', adminHandler);
 app.all('/api/portal', portalHandler);
 

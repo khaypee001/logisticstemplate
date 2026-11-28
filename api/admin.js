@@ -1,6 +1,6 @@
 import { eq, desc } from 'drizzle-orm';
 import { db, schema } from '../src/db/index.ts';
-import { adminAuth } from '../src/lib/firebase-admin.ts';
+import { verifySupabaseToken } from '../src/lib/supabase-admin.ts';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'petarh225@gmail.com';
 const BOOTSTRAP_ADMIN_UID = 'eQbKunwSRzLN16KK33PRQmMnqBD3';
@@ -16,7 +16,7 @@ async function verifyAdminCaller(req) {
   const idToken = authHeader.slice(7).trim();
   let claims;
   try {
-    claims = await adminAuth.verifyIdToken(idToken);
+    claims = await verifySupabaseToken(idToken);
   } catch {
     const err = new Error('Invalid or expired authentication session');
     err.statusCode = 401;
