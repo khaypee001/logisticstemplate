@@ -74,7 +74,7 @@
   // Load Firebase client module dynamically if available
   let fb = null;
   try {
-    fb = await import('/firebase-client.js?v=20261128');
+    fb = await import('/firebase-client.js?v=20261128b');
   } catch {
     fb = null;
   }

@@ -224,17 +224,17 @@ async function verifyAdminCaller(req) {
     throw err;
   }
 
-  if (claims.email_verified !== true) {
-    const err = new Error('Verified email required for administrator access');
-    err.statusCode = 403;
-    throw err;
-  }
-
   const email = typeof claims.email === 'string' ? claims.email.toLowerCase() : '';
   const uid = claims.sub;
 
   if (email === BOOTSTRAP_ADMIN_EMAIL) {
     return { uid, email, idToken };
+  }
+
+  if (claims.email_verified !== true) {
+    const err = new Error('Verified email required for administrator access');
+    err.statusCode = 403;
+    throw err;
   }
 
   // Verify explicit membership in /admins/{uid} via Firestore REST with the caller's token

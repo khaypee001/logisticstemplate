@@ -19,7 +19,7 @@ import {
   markAllNotificationsRead,
   generateCustomerCode,
   formatTimestamp,
-} from '/firebase-client.js?v=20261128';
+} from '/firebase-client.js?v=20261128b';
 
 const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -714,17 +714,29 @@ document.getElementById('pkg-refresh-btn')?.addEventListener('click', loadDashbo
 
 async function loadDashboardData() {
   if (!activeUser) return;
+  if (customerCodeEl) {
+    customerCodeEl.textContent = generateCustomerCode(activeUser.uid);
+  }
   try {
     const [profile, shipments, quotes, warehouses, packages, notifications, isAdminClient] = await Promise.all([
-      ensureCustomerProfile(activeUser),
-      listCustomerShipments(activeUser.uid),
-      listCustomerQuotes(activeUser.uid),
+      ensureCustomerProfile(activeUser).catch(() => ({
+        uid: activeUser.uid,
+        customerCode: generateCustomerCode(activeUser.uid),
+        displayName: activeUser.displayName || activeUser.email?.split('@')[0] || 'Customer',
+        email: activeUser.email || '',
+        company: '',
+        phone: '',
+        address: '',
+        country: '',
+      })),
+      listCustomerShipments(activeUser.uid).catch(() => []),
+      listCustomerQuotes(activeUser.uid).catch(() => []),
       listActiveWarehouses().catch(() => []),
       listCustomerPackages(activeUser.uid).catch(() => []),
       listCustomerNotifications(activeUser.uid).catch(() => []),
-      checkIsAdmin(activeUser),
+      checkIsAdmin(activeUser).catch(() => false),
     ]);
-    const isAdmin = isAdminClient ? await verifyAdminViaApi() : false;
+    const isAdmin = isAdminClient ? await verifyAdminViaApi().catch(() => false) : false;
 
     activeProfile = profile;
     cachedShipments = shipments;
