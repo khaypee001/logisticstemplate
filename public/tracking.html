@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Track a Shipment | SwiftMove Logistics</title>
+<meta name="description" content="Enter your SwiftMove tracking reference to check live ocean, air, road, and customs milestones.">
+<meta name="theme-color" content="#0b1f4b">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SwiftMove Logistics">
+<meta property="og:title" content="Track a Shipment | SwiftMove Logistics">
+<meta property="og:description" content="Check live milestone updates and estimated arrival dates for your SwiftMove cargo.">
+<meta property="og:image" content="/og-image.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="w bar">
+<a class="logo" href="/">Swift<span>Move</span></a>
+<button class="menu" id="mb" aria-expanded="false" aria-controls="nv">Menu</button>
+<nav id="nv" aria-label="Main"><a href="/">Home</a><a href="/services">Services</a><a href="/tracking" class="on">Tracking</a><a href="/about">About Us</a><a href="/contact">Contact</a></nav></div></header>
+<main id="main">
+<div class="view show">
+
+<div class="page-h"><div class="w"><h1>Track your shipment</h1><p>Enter your SwiftMove reference to see where your cargo is.</p></div></div>
+<section><div class="w" style="max-width:740px">
+<div class="fld"><input id="ref" value="SM-204817" aria-label="Tracking reference" placeholder="e.g. SM-204817" autocomplete="off"><button class="btn" id="go" type="button">Track</button></div>
+<div class="chips" aria-label="Quick reference lookup">
+<span>Try a shipment:</span>
+<button type="button" class="chip" data-track-ref="SM-204817">SM-204817 (Ocean)</button>
+<button type="button" class="chip" data-track-ref="SM-883410">SM-883410 (Air)</button>
+<button type="button" class="chip" data-track-ref="SM-519024">SM-519024 (Road)</button>
+<button type="button" class="chip" data-track-ref="SM-774192">SM-774192 (Customs)</button>
+</div>
+<div id="res" aria-live="polite" style="margin-top:28px"></div>
+</div></section>
+
+</div>
+</main>
+<footer><div class="w">
+<div><strong style="color:#fff">SwiftMove Logistics</strong><br>Freight that moves when you do.</div>
+<div><a href="/">Home</a><a href="/services">Services</a><a href="/tracking">Tracking</a><a href="/about">About Us</a><a href="/contact">Contact</a></div>
+</div>
+<div class="w footer-legal">
+<span>&copy; 2026 SwiftMove Logistics. All rights reserved.</span>
+<span><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></span>
+</div></footer>
+<a class="fab wa" href="https://wa.me/15550100199?text=Hello%20SwiftMove%2C%20I%20need%20help%20with%20a%20shipment." target="_blank" rel="noopener">WhatsApp us</a>
+<script src="/app.js"></script>
+</body>
+</html>
