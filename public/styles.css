@@ -244,26 +244,39 @@ main p a:hover {
 .hero {
   background: var(--hero);
   color: var(--hero-ink);
-  padding: 84px 0 92px;
+  padding: 92px 0 100px;
   position: relative;
   overflow: hidden;
 }
 
-.hero::after {
+.hero::before,
+.page-h::before {
   content: "";
   position: absolute;
-  right: -120px;
-  top: -80px;
-  width: 460px;
-  height: 460px;
-  border-radius: 50%;
-  border: 56px solid var(--orange);
-  opacity: 0.9;
+  inset: 0;
+  background: linear-gradient(
+    98deg,
+    rgba(8, 20, 49, 0.9) 0%,
+    rgba(11, 31, 75, 0.76) 52%,
+    rgba(11, 31, 75, 0.48) 100%
+  );
+  z-index: 1;
 }
 
-.hero .w {
+.banner-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  z-index: 0;
+}
+
+.hero .w,
+.page-h .w {
   position: relative;
-  z-index: 1;
+  z-index: 2;
 }
 
 h1 {
@@ -273,13 +286,15 @@ h1 {
   letter-spacing: -0.03em;
   margin: 0 0 20px;
   max-width: 12em;
+  text-shadow: 0 2px 18px rgba(4, 12, 32, 0.45);
 }
 
 .hero p {
   font-size: 20px;
   max-width: 30em;
   margin: 0 0 30px;
-  color: #d4ddf2;
+  color: #e6ecf8;
+  text-shadow: 0 1px 12px rgba(4, 12, 32, 0.45);
 }
 
 .actions {
@@ -316,7 +331,9 @@ h1 {
 .page-h {
   background: var(--hero);
   color: #fff;
-  padding: 56px 0;
+  padding: 64px 0;
+  position: relative;
+  overflow: hidden;
 }
 
 .page-h h1 {
@@ -326,9 +343,10 @@ h1 {
 
 .page-h p {
   margin: 0;
-  color: #d4ddf2;
+  color: #e6ecf8;
   font-size: 19px;
   max-width: 34em;
+  text-shadow: 0 1px 12px rgba(4, 12, 32, 0.45);
 }
 
 section {
@@ -819,11 +837,8 @@ footer a:hover {
   form {
     grid-template-columns: 1fr;
   }
-  .hero::after {
-    width: 260px;
-    height: 260px;
-    border-width: 36px;
-    right: -110px;
+  .hero {
+    padding: 64px 0 72px;
   }
   .fld {
     flex-direction: column;
