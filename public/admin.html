@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Admin Console | SwiftMove Logistics</title>
+<meta name="description" content="Secure operations console for managing SwiftMove Logistics shipments, tracking timelines, customer records, quote requests, and homepage content.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0b1f4b">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="w bar">
+  <a class="brand" href="/"><svg class="brand-mark" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19" fill="#0b1f4b"/><path d="M9 28c6-10 15-15 27-16" fill="none" stroke="#ff6a13" stroke-width="4.2" stroke-linecap="round"/><path d="M29 7l9 5-7 8" fill="none" stroke="#ff6a13" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 33c7-4 14-5 21-4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity=".85"/></svg><span class="brand-text"><span class="brand-name">SwiftMove</span><span class="brand-sub">Logistics</span></span></a>
+  <button class="menu" id="mb" aria-expanded="false" aria-controls="nv">Menu</button>
+  <nav class="main-nav" id="nv" aria-label="Main"><a href="/">Home</a><div class="nav-dd"><button type="button" aria-haspopup="true">Services <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><div class="dd-menu"><a href="/services">All Services</a><a href="/air">Air Freight</a><a href="/ocean">Ocean Freight</a><a href="/road">Road Transport</a><a href="/warehousing">Warehousing</a><a href="/customs">Customs Clearance</a><a href="/door-to-door">Door-to-Door Delivery</a></div></div><div class="nav-dd"><button type="button" aria-haspopup="true">Industries <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><div class="dd-menu"><a href="/industries">All Industries</a><a href="/industries#ecommerce">E-Commerce &amp; Retail</a><a href="/industries#pharma">Healthcare &amp; Pharma</a><a href="/industries#manufacturing">Industrial Manufacturing</a><a href="/industries#automotive">Automotive &amp; Parts</a></div></div><a href="/network">Global Network</a><a href="/about">About</a><a href="/contact">Contact</a></nav>
+  <div class="header-actions"><a class="portal-link" href="/portal">Customer Portal</a><a class="btn sm" href="/contact">Get a Quote &rarr;</a></div>
+</div></header>
+
+<main id="main">
+  <div class="page-h">
+    <img class="banner-bg" src="/images/ocean-harbor.jpg" alt="" aria-hidden="true" referrerpolicy="no-referrer" fetchpriority="high" decoding="async">
+    <div class="w">
+      <h1>Operations Admin Console</h1>
+      <p>Manage live tracking records, customer shipments, quote responses, and homepage messaging.</p>
+    </div>
+  </div>
+
+  <section>
+    <div class="w">
+      <div id="admin-loading" class="card auth-box" style="text-align:center">
+        <p style="margin:0">Verifying administrator credentials...</p>
+      </div>
+
+      <!-- Signed-out Admin Sign In -->
+      <div id="admin-auth-view" class="card auth-box" hidden>
+        <h3 style="margin-bottom:8px">Administrator Sign In</h3>
+        <p class="fine" style="margin-bottom:18px">Sign in with your verified administrator email account to access operations controls.</p>
+        <button type="button" id="admin-google-btn" class="btn outline" style="width:100%;justify-content:center">
+          Continue with Google
+        </button>
+        <div class="divider-or">or email &amp; password</div>
+        <form id="admin-login-form" class="form-grid">
+          <div class="full">
+            <label for="admin-email">Administrator email</label>
+            <input id="admin-email" type="email" required autocomplete="email" placeholder="admin@company.com">
+          </div>
+          <div class="full">
+            <label for="admin-pass">Password</label>
+            <input id="admin-pass" type="password" required autocomplete="current-password" minlength="6">
+          </div>
+          <div class="full">
+            <button type="submit" class="btn" style="width:100%">Sign In to Console</button>
+          </div>
+        </form>
+        <div id="admin-auth-msg" class="msg" role="status" aria-live="polite"></div>
+      </div>
+
+      <!-- Access Denied View (for non-admin authenticated users) -->
+      <div id="admin-denied-view" class="card auth-box" hidden>
+        <h3 style="margin-bottom:8px">Administrator Access Required</h3>
+        <p id="denied-detail" style="margin-bottom:18px;color:var(--muted)">Your signed-in account does not hold verified administrator permissions.</p>
+        <div class="actions">
+          <a href="/portal" class="btn sm">Go to Customer Portal</a>
+          <button type="button" id="denied-logout-btn" class="btn sm outline">Sign Out &amp; Switch Account</button>
+        </div>
+      </div>
+
+      <!-- Authenticated Admin Dashboard -->
+      <div id="admin-view" class="dash-shell" hidden>
+        <div class="dash-head">
+          <div>
+            <h2 style="margin:0 0 4px">Dispatch &amp; Operations</h2>
+            <p id="admin-user-meta" style="margin:0;color:var(--muted);font-size:14.5px"></p>
+          </div>
+          <div class="actions">
+            <a href="/" class="btn sm outline">View Live Site</a>
+            <button type="button" id="admin-refresh-btn" class="btn sm outline">Refresh Data</button>
+            <button type="button" id="admin-logout-btn" class="btn sm outline">Sign Out</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card"><span>Total Shipments</span><strong id="adm-kpi-shipments">0</strong></div>
+          <div class="kpi-card"><span>Pending Quotes</span><strong id="adm-kpi-quotes">0</strong></div>
+          <div class="kpi-card"><span>Registered Customers</span><strong id="adm-kpi-customers">0</strong></div>
+          <div class="kpi-card"><span>Delivered Shipments</span><strong id="adm-kpi-delivered">0</strong></div>
+        </div>
+
+        <div class="dash-tabs" role="tablist" aria-label="Admin sections">
+          <button type="button" class="dash-tab on" data-admin-tab="shipments">Shipments &amp; Tracking</button>
+          <button type="button" class="dash-tab" data-admin-tab="quotes">Quote Requests</button>
+          <button type="button" class="dash-tab" data-admin-tab="customers">Customers</button>
+          <button type="button" class="dash-tab" data-admin-tab="cms">Website Content</button>
+        </div>
+
+        <div id="admin-msg" class="msg" role="status" aria-live="polite"></div>
+
+        <!-- Tab 1: Shipments -->
+        <div id="adm-tab-shipments">
+          <div class="dash-head" style="margin-bottom:14px">
+            <div class="fld" style="max-width:480px;width:100%">
+              <input id="adm-ship-search" type="search" placeholder="Search tracking #, customer, route..." aria-label="Search shipments">
+              <select id="adm-ship-filter" style="max-width:170px" aria-label="Filter status">
+                <option value="">All statuses</option>
+                <option value="Requested">Requested</option>
+                <option value="Booked">Booked</option>
+                <option value="Picked Up">Picked Up</option>
+                <option value="In Transit">In Transit</option>
+                <option value="Customs Clearance">Customs Clearance</option>
+                <option value="Out for Delivery">Out for Delivery</option>
+                <option value="Delivered">Delivered</option>
+                <option value="On Hold">On Hold</option>
+              </select>
+            </div>
+            <div class="actions">
+              <button type="button" id="seed-shipments-btn" class="btn sm outline">Seed Initial Shipments</button>
+              <button type="button" id="new-shipment-btn" class="btn sm">+ New Shipment</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Tracking #</th>
+                  <th>Customer</th>
+                  <th>Mode</th>
+                  <th>Route</th>
+                  <th>Location</th>
+                  <th>Status</th>
+                  <th>ETA</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adm-shipments-body">
+                <tr><td colspan="8" style="text-align:center;color:var(--muted)">Loading shipments...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 2: Quote Requests -->
+        <div id="adm-tab-quotes" hidden>
+          <div class="dash-head" style="margin-bottom:14px">
+            <div class="fld" style="max-width:340px;width:100%">
+              <select id="adm-quote-filter" aria-label="Filter quote status">
+                <option value="">All quote statuses</option>
+                <option value="New">New</option>
+                <option value="Reviewed">Reviewed</option>
+                <option value="Quoted">Quoted</option>
+                <option value="Approved">Approved</option>
+                <option value="Archived">Archived</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Ref #</th>
+                  <th>Client</th>
+                  <th>Service</th>
+                  <th>Route</th>
+                  <th>Status</th>
+                  <th>Quoted Amount</th>
+                  <th>Submitted</th>
+                  <th>Manage</th>
+                </tr>
+              </thead>
+              <tbody id="adm-quotes-body">
+                <tr><td colspan="8" style="text-align:center;color:var(--muted)">Loading quote requests...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 3: Customers -->
+        <div id="adm-tab-customers" hidden>
+          <div class="dash-head" style="margin-bottom:14px">
+            <div class="fld" style="max-width:380px;width:100%">
+              <input id="adm-cust-search" type="search" placeholder="Filter customers by name, email, company..." aria-label="Filter customers">
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Company</th>
+                  <th>Phone</th>
+                  <th>Country</th>
+                  <th>Joined</th>
+                </tr>
+              </thead>
+              <tbody id="adm-customers-body">
+                <tr><td colspan="6" style="text-align:center;color:var(--muted)">Loading customers...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 4: Website Content CMS -->
+        <div id="adm-tab-cms" hidden>
+          <div class="card" style="max-width:780px">
+            <h3 style="margin-bottom:6px">Homepage Content &amp; Metrics</h3>
+            <p class="fine" style="margin-bottom:18px">Updates publish directly to the live SwiftMove homepage via Firestore.</p>
+            <form id="cms-form" class="form-grid">
+              <div>
+                <label for="cms-prefix">Hero headline (line 1)</label>
+                <input id="cms-prefix" required minlength="2" maxlength="120" value="Moving Your World.">
+              </div>
+              <div>
+                <label for="cms-accent">Hero headline (accent line)</label>
+                <input id="cms-accent" required minlength="2" maxlength="120" value="Delivering Confidence.">
+              </div>
+              <div class="full">
+                <label for="cms-subtitle">Hero subtitle</label>
+                <textarea id="cms-subtitle" rows="2" required minlength="10" maxlength="300">Reliable freight forwarding and logistics solutions connecting your business to the world.</textarea>
+              </div>
+              <div class="full" style="display:flex;align-items:center;gap:10px">
+                <input id="cms-announce-active" type="checkbox" style="width:auto">
+                <label for="cms-announce-active" style="margin:0">Show top announcement banner across homepage</label>
+              </div>
+              <div class="full">
+                <label for="cms-announce-text">Announcement banner text</label>
+                <input id="cms-announce-text" maxlength="220" placeholder="e.g. Weekly Europe–West Africa sailings departing every Thursday.">
+              </div>
+              <div>
+                <label for="cms-stat-shipments">Metric 1 (Shipments Delivered)</label>
+                <input id="cms-stat-shipments" maxlength="40" value="18,400+">
+              </div>
+              <div>
+                <label for="cms-stat-countries">Metric 2 (Countries Connected)</label>
+                <input id="cms-stat-countries" maxlength="40" value="65+">
+              </div>
+              <div>
+                <label for="cms-stat-ontime">Metric 3 (On-Time Rate)</label>
+                <input id="cms-stat-ontime" maxlength="40" value="98.4%">
+              </div>
+              <div>
+                <label for="cms-stat-support">Metric 4 (Live Desk Hours)</label>
+                <input id="cms-stat-support" maxlength="40" value="24/7">
+              </div>
+              <div class="full">
+                <button type="submit" class="btn" id="save-cms-btn">Save Homepage Content</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Shipment Edit / Create Modal -->
+<div id="shipment-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ship-modal-title">
+  <div class="modal-panel" style="max-width:760px">
+    <div class="modal-head">
+      <h3 id="ship-modal-title">Edit Shipment</h3>
+      <button type="button" class="btn sm outline" id="close-ship-modal">Close</button>
+    </div>
+    <form id="shipment-form" class="form-grid">
+      <div>
+        <label for="sh-tracking">Tracking # (A-Z, 0-9, hyphen)</label>
+        <input id="sh-tracking" required minlength="4" maxlength="32" placeholder="SM-204817">
+      </div>
+      <div>
+        <label for="sh-mode">Freight mode</label>
+        <select id="sh-mode" required>
+          <option value="Ocean Freight">Ocean Freight</option>
+          <option value="Air Freight">Air Freight</option>
+          <option value="Road Transport">Road Transport</option>
+          <option value="Warehousing">Warehousing</option>
+          <option value="Customs Clearance">Customs Clearance</option>
+          <option value="Door-to-Door">Door-to-Door</option>
+        </select>
+      </div>
+      <div>
+        <label for="sh-status">Status</label>
+        <select id="sh-status" required>
+          <option value="Requested">Requested</option>
+          <option value="Booked">Booked</option>
+          <option value="Picked Up">Picked Up</option>
+          <option value="In Transit">In Transit</option>
+          <option value="Customs Clearance">Customs Clearance</option>
+          <option value="Out for Delivery">Out for Delivery</option>
+          <option value="Delivered">Delivered</option>
+          <option value="On Hold">On Hold</option>
+        </select>
+      </div>
+      <div>
+        <label for="sh-progress">Progress (%)</label>
+        <input id="sh-progress" type="number" min="0" max="100" required value="50">
+      </div>
+      <div>
+        <label for="sh-origin">Origin</label>
+        <input id="sh-origin" required minlength="2" maxlength="120">
+      </div>
+      <div>
+        <label for="sh-dest">Destination</label>
+        <input id="sh-dest" required minlength="2" maxlength="120">
+      </div>
+      <div>
+        <label for="sh-loc">Current location</label>
+        <input id="sh-loc" required minlength="2" maxlength="120">
+      </div>
+      <div>
+        <label for="sh-eta">ETA / Delivery date</label>
+        <input id="sh-eta" required minlength="2" maxlength="60">
+      </div>
+      <div>
+        <label for="sh-cust-name">Customer name</label>
+        <input id="sh-cust-name" required minlength="2" maxlength="120">
+      </div>
+      <div>
+        <label for="sh-cust-email">Customer email</label>
+        <input id="sh-cust-email" type="email" required minlength="5" maxlength="160">
+      </div>
+      <div>
+        <label for="sh-cust-uid">Customer UID</label>
+        <input id="sh-cust-uid" required minlength="1" maxlength="128" placeholder="Firebase customer UID">
+      </div>
+      <div>
+        <label for="sh-weight">Weight (kg)</label>
+        <input id="sh-weight" type="number" min="0" max="1000000" value="0">
+      </div>
+      <div>
+        <label for="sh-carrier">Carrier / AWB / Vessel ref</label>
+        <input id="sh-carrier" maxlength="120">
+      </div>
+      <div>
+        <label for="sh-cargo">Cargo description</label>
+        <input id="sh-cargo" maxlength="500">
+      </div>
+
+      <div class="full" style="border-top:1px solid var(--line);padding-top:14px;margin-top:6px">
+        <div class="dash-head" style="margin-bottom:10px">
+          <strong style="color:var(--navy)">Milestone Timeline Events</strong>
+          <button type="button" id="add-event-btn" class="btn sm outline">+ Add Milestone</button>
+        </div>
+        <div id="events-list" style="display:grid;gap:8px"></div>
+      </div>
+
+      <div class="full actions" style="justify-content:space-between;margin-top:8px">
+        <div id="delete-ship-wrap">
+          <button type="button" id="delete-ship-btn" class="btn sm danger" hidden>Delete Shipment</button>
+        </div>
+        <button type="submit" id="save-ship-btn" class="btn">Save &amp; Sync Tracking</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Quote Manage Modal -->
+<div id="quote-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="quote-modal-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h3 id="quote-modal-title">Manage Quote Request</h3>
+      <button type="button" class="btn sm outline" id="close-quote-modal">Close</button>
+    </div>
+    <div id="quote-summary" class="card" style="background:var(--soft);margin-bottom:16px;padding:16px"></div>
+    <form id="quote-form" class="form-grid">
+      <div>
+        <label for="qm-status">Quote status</label>
+        <select id="qm-status" required>
+          <option value="New">New</option>
+          <option value="Reviewed">Reviewed</option>
+          <option value="Quoted">Quoted</option>
+          <option value="Approved">Approved</option>
+          <option value="Archived">Archived</option>
+        </select>
+      </div>
+      <div>
+        <label for="qm-amount">Quoted amount (optional)</label>
+        <input id="qm-amount" maxlength="60" placeholder="e.g. $2,450 USD">
+      </div>
+      <div class="full">
+        <label for="qm-notes">Customer-facing notes / routing remarks</label>
+        <textarea id="qm-notes" rows="3" maxlength="1000" placeholder="Transit schedule, incoterms, validity period"></textarea>
+      </div>
+      <div class="full">
+        <button type="submit" id="save-quote-btn" class="btn">Update Quote</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<footer><div class="w footer-grid"><div class="footer-col"><strong style="color:#fff;font-size:18px;display:block;margin-bottom:8px">SwiftMove Logistics</strong><p style="margin:0 0 12px;color:#b9c7e4;max-width:34ch">International ocean, air, road, warehousing, and customs logistics built on clear pricing and live visibility.</p><p style="margin:0;color:#93a6ce;font-size:13.5px">quotes@swiftmovelogistics.com &middot; +1 (555) 010-0199</p></div><div class="footer-col"><h4>Services</h4><a href="/air">Air Freight</a><a href="/ocean">Ocean Freight</a><a href="/road">Road Transport</a><a href="/warehousing">Warehousing</a><a href="/customs">Customs Clearance</a><a href="/door-to-door">Door-to-Door Delivery</a></div><div class="footer-col"><h4>Company</h4><a href="/about">About Us</a><a href="/industries">Industries We Serve</a><a href="/network">Global Network</a><a href="/faqs">FAQs</a><a href="/contact">Contact Us</a></div><div class="footer-col"><h4>Platform</h4><a href="/tracking">Track a Shipment</a><a href="/portal">Customer Portal</a><a href="/admin">Admin Console</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></div></div><div class="w footer-legal"><span>&copy; 2026 SwiftMove Logistics. All rights reserved.</span><span><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></span></div></footer>
+<a class="fab wa" href="https://wa.me/15550100199?text=Hello%20SwiftMove%2C%20I%20need%20help%20with%20a%20shipment." target="_blank" rel="noopener">WhatsApp us</a>
+<script src="/app.js"></script>
+<script type="module" src="/admin.js"></script>
+</body>
+</html>

@@ -7,12 +7,17 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "node server.js",
+    "dev": "npm run build && node server.js",
     "start": "node server.js",
-    "build": "node --check server.js api/quote.js api/track.js api/health.js",
-    "lint": "node --check server.js api/quote.js api/track.js api/health.js"
+    "build": "esbuild src/firebase-client.ts --bundle --format=esm --minify --outfile=public/firebase-client.js && node --check server.js api/quote.js api/track.js api/health.js",
+    "lint": "tsc --noEmit && eslint firestore.rules && node --check server.js api/quote.js api/track.js api/health.js public/app.js public/portal.js public/admin.js"
   },
   "dependencies": {
-    "express": "^4.21.2"
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "express": "^4.21.2",
+    "firebase": "^13.4.0",
+    "typescript": "^7.0.2"
   }
 }

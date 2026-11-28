@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Customer Portal | SwiftMove Logistics</title>
+<meta name="description" content="Sign in to the SwiftMove Logistics Customer Portal to request shipments, track cargo milestones, manage quote requests, and update your profile.">
+<meta name="theme-color" content="#0b1f4b">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SwiftMove Logistics">
+<meta property="og:title" content="Customer Portal | SwiftMove Logistics">
+<meta property="og:image" content="/og-image.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="w bar">
+  <a class="brand" href="/"><svg class="brand-mark" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19" fill="#0b1f4b"/><path d="M9 28c6-10 15-15 27-16" fill="none" stroke="#ff6a13" stroke-width="4.2" stroke-linecap="round"/><path d="M29 7l9 5-7 8" fill="none" stroke="#ff6a13" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 33c7-4 14-5 21-4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity=".85"/></svg><span class="brand-text"><span class="brand-name">SwiftMove</span><span class="brand-sub">Logistics</span></span></a>
+  <button class="menu" id="mb" aria-expanded="false" aria-controls="nv">Menu</button>
+  <nav class="main-nav" id="nv" aria-label="Main"><a href="/">Home</a><div class="nav-dd"><button type="button" aria-haspopup="true">Services <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><div class="dd-menu"><a href="/services">All Services</a><a href="/air">Air Freight</a><a href="/ocean">Ocean Freight</a><a href="/road">Road Transport</a><a href="/warehousing">Warehousing</a><a href="/customs">Customs Clearance</a><a href="/door-to-door">Door-to-Door Delivery</a></div></div><div class="nav-dd"><button type="button" aria-haspopup="true">Industries <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><div class="dd-menu"><a href="/industries">All Industries</a><a href="/industries#ecommerce">E-Commerce &amp; Retail</a><a href="/industries#pharma">Healthcare &amp; Pharma</a><a href="/industries#manufacturing">Industrial Manufacturing</a><a href="/industries#automotive">Automotive &amp; Parts</a></div></div><a href="/network">Global Network</a><a href="/about">About</a><a href="/contact">Contact</a></nav>
+  <div class="header-actions"><a class="portal-link on" href="/portal">Customer Portal</a><a class="btn sm" href="/contact">Get a Quote &rarr;</a></div>
+</div></header>
+
+<main id="main">
+  <div class="page-h">
+    <img class="banner-bg" src="/images/port-operations.jpg" alt="" aria-hidden="true" referrerpolicy="no-referrer" fetchpriority="high" decoding="async">
+    <div class="w">
+      <h1>Customer Portal</h1>
+      <p>Request new shipments, track active deliveries across every mode, review quotes, and manage your account details.</p>
+    </div>
+  </div>
+
+  <section>
+    <div class="w">
+      <!-- Loading Indicator -->
+      <div id="portal-loading" class="card auth-box" style="text-align:center">
+        <p style="margin:0">Connecting to your SwiftMove account...</p>
+      </div>
+
+      <!-- Signed-out Authentication View -->
+      <div id="auth-view" class="card auth-box" hidden>
+        <div class="auth-tabs" role="tablist" aria-label="Account access">
+          <button type="button" id="tab-btn-login" class="on" role="tab" aria-selected="true">Sign In</button>
+          <button type="button" id="tab-btn-register" role="tab" aria-selected="false">Create Account</button>
+        </div>
+
+        <button type="button" id="google-signin-btn" class="btn outline" style="width:100%;justify-content:center">
+          Continue with Google
+        </button>
+
+        <div class="divider-or">or use email &amp; password</div>
+
+        <form id="login-form" class="form-grid">
+          <div class="full">
+            <label for="login-email">Work email</label>
+            <input id="login-email" type="email" autocomplete="email" required placeholder="you@company.com">
+          </div>
+          <div class="full">
+            <label for="login-password">Password</label>
+            <input id="login-password" type="password" autocomplete="current-password" required minlength="6" placeholder="Enter your password">
+          </div>
+          <div class="full">
+            <button type="submit" class="btn" style="width:100%">Sign In</button>
+          </div>
+        </form>
+
+        <form id="register-form" class="form-grid" hidden>
+          <div class="full">
+            <label for="reg-name">Full name</label>
+            <input id="reg-name" type="text" autocomplete="name" required minlength="2" maxlength="120" placeholder="Jane Doe">
+          </div>
+          <div>
+            <label for="reg-company">Company</label>
+            <input id="reg-company" type="text" autocomplete="organization" maxlength="120" placeholder="Company Ltd">
+          </div>
+          <div>
+            <label for="reg-phone">Phone</label>
+            <input id="reg-phone" type="tel" autocomplete="tel" maxlength="40" placeholder="+1 555 010 0199">
+          </div>
+          <div class="full">
+            <label for="reg-email">Work email</label>
+            <input id="reg-email" type="email" autocomplete="email" required placeholder="you@company.com">
+          </div>
+          <div class="full">
+            <label for="reg-password">Password (min 6 characters)</label>
+            <input id="reg-password" type="password" autocomplete="new-password" required minlength="6" placeholder="Create a password">
+          </div>
+          <div class="full">
+            <button type="submit" class="btn" style="width:100%">Create Customer Account</button>
+          </div>
+        </form>
+
+        <div id="auth-msg" class="msg" role="status" aria-live="polite"></div>
+        <p class="fine" style="margin:16px 0 0;text-align:center">Administrator? <a href="/admin"><strong>Go to Admin Console</strong></a></p>
+      </div>
+
+      <!-- Authenticated Customer Workspace -->
+      <div id="portal-view" class="dash-shell" hidden>
+        <div class="dash-head">
+          <div>
+            <h2 id="portal-welcome" style="margin:0 0 4px">Welcome back</h2>
+            <p id="portal-user-meta" style="margin:0;color:var(--muted);font-size:14.5px"></p>
+          </div>
+          <div class="actions">
+            <a id="admin-jump-btn" href="/admin" class="btn sm outline" hidden>Admin Console</a>
+            <button type="button" id="open-req-modal-btn" class="btn sm">+ Request Shipment</button>
+            <button type="button" id="logout-btn" class="btn sm outline">Sign Out</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card"><span>My Shipments</span><strong id="kpi-shipments">0</strong></div>
+          <div class="kpi-card"><span>Active / In Transit</span><strong id="kpi-active">0</strong></div>
+          <div class="kpi-card"><span>Quote Requests</span><strong id="kpi-quotes">0</strong></div>
+          <div class="kpi-card"><span>Delivered</span><strong id="kpi-delivered">0</strong></div>
+        </div>
+
+        <div class="dash-tabs" role="tablist" aria-label="Portal sections">
+          <button type="button" class="dash-tab on" data-portal-tab="shipments">My Shipments</button>
+          <button type="button" class="dash-tab" data-portal-tab="quotes">My Quote Requests</button>
+          <button type="button" class="dash-tab" data-portal-tab="profile">Profile Settings</button>
+        </div>
+
+        <div id="portal-msg" class="msg" role="status" aria-live="polite"></div>
+
+        <!-- Tab 1: Shipments -->
+        <div id="tab-shipments">
+          <div class="dash-head" style="margin-bottom:14px">
+            <div class="fld" style="max-width:440px;width:100%">
+              <input id="ship-search" type="search" placeholder="Filter by tracking #, origin, destination..." aria-label="Filter shipments">
+              <select id="ship-status-filter" style="max-width:170px" aria-label="Filter by status">
+                <option value="">All statuses</option>
+                <option value="Requested">Requested</option>
+                <option value="Booked">Booked</option>
+                <option value="Picked Up">Picked Up</option>
+                <option value="In Transit">In Transit</option>
+                <option value="Customs Clearance">Customs Clearance</option>
+                <option value="Out for Delivery">Out for Delivery</option>
+                <option value="Delivered">Delivered</option>
+                <option value="On Hold">On Hold</option>
+              </select>
+            </div>
+            <button type="button" id="refresh-portal-btn" class="btn sm outline">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Tracking #</th>
+                  <th>Mode</th>
+                  <th>Route</th>
+                  <th>Current Location</th>
+                  <th>Status</th>
+                  <th>ETA</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="portal-shipments-body">
+                <tr><td colspan="7" style="text-align:center;color:var(--muted)">Loading shipments...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 2: Quotes -->
+        <div id="tab-quotes" hidden>
+          <div class="dash-head" style="margin-bottom:14px">
+            <p style="margin:0;color:var(--muted)">Review quote pricing and updates linked to your account.</p>
+            <a href="/contact" class="btn sm">+ New Quote Request</a>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Ref #</th>
+                  <th>Service</th>
+                  <th>Route</th>
+                  <th>Status</th>
+                  <th>Quoted Amount</th>
+                  <th>Admin Notes</th>
+                  <th>Submitted</th>
+                </tr>
+              </thead>
+              <tbody id="portal-quotes-body">
+                <tr><td colspan="7" style="text-align:center;color:var(--muted)">Loading quote requests...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 3: Profile -->
+        <div id="tab-profile" hidden>
+          <div class="card" style="max-width:680px">
+            <h3 style="margin-bottom:14px">Company &amp; Contact Profile</h3>
+            <form id="profile-form" class="form-grid">
+              <div>
+                <label for="prof-name">Full name</label>
+                <input id="prof-name" required minlength="2" maxlength="120">
+              </div>
+              <div>
+                <label for="prof-email">Email</label>
+                <input id="prof-email" disabled>
+              </div>
+              <div>
+                <label for="prof-company">Company</label>
+                <input id="prof-company" maxlength="120" placeholder="Your company name">
+              </div>
+              <div>
+                <label for="prof-phone">Phone</label>
+                <input id="prof-phone" maxlength="40" placeholder="+1 555 010 0199">
+              </div>
+              <div>
+                <label for="prof-country">Country</label>
+                <input id="prof-country" maxlength="80" placeholder="United States">
+              </div>
+              <div>
+                <label for="prof-address">Default pickup / billing address</label>
+                <input id="prof-address" maxlength="240" placeholder="Street, city, postal code">
+              </div>
+              <div class="full">
+                <button type="submit" class="btn" id="save-profile-btn">Save Profile</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Request Shipment Modal -->
+<div id="req-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="req-modal-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h3 id="req-modal-title">Request a New Shipment</h3>
+      <button type="button" class="btn sm outline" id="close-req-modal">Close</button>
+    </div>
+    <form id="req-shipment-form" class="form-grid">
+      <div>
+        <label for="req-mode">Freight mode</label>
+        <select id="req-mode" required>
+          <option value="Ocean Freight">Ocean Freight</option>
+          <option value="Air Freight">Air Freight</option>
+          <option value="Road Transport">Road Transport</option>
+          <option value="Warehousing">Warehousing</option>
+          <option value="Customs Clearance">Customs Clearance</option>
+          <option value="Door-to-Door">Door-to-Door</option>
+        </select>
+      </div>
+      <div>
+        <label for="req-weight">Estimated weight (kg)</label>
+        <input id="req-weight" type="number" min="0" max="1000000" step="1" value="500" required>
+      </div>
+      <div>
+        <label for="req-origin">Origin city / port</label>
+        <input id="req-origin" required minlength="2" maxlength="120" placeholder="e.g. Lagos (NGAPP)">
+      </div>
+      <div>
+        <label for="req-dest">Destination city / port</label>
+        <input id="req-dest" required minlength="2" maxlength="120" placeholder="e.g. Rotterdam (NLRTM)">
+      </div>
+      <div>
+        <label for="req-eta">Target delivery window</label>
+        <input id="req-eta" maxlength="60" placeholder="e.g. 15 Dec 2026 (optional)">
+      </div>
+      <div class="full">
+        <label for="req-cargo">Cargo description &amp; special handling</label>
+        <textarea id="req-cargo" rows="3" required minlength="3" maxlength="500" placeholder="Pallet count, dimensions, HS code, or temperature instructions"></textarea>
+      </div>
+      <div class="full actions">
+        <button type="submit" class="btn" id="submit-req-btn">Submit Shipment Request</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Shipment Timeline Detail Modal -->
+<div id="detail-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h3 id="detail-modal-title">Shipment Details</h3>
+      <button type="button" class="btn sm outline" id="close-detail-modal">Close</button>
+    </div>
+    <div id="detail-modal-body"></div>
+  </div>
+</div>
+
+<footer><div class="w footer-grid"><div class="footer-col"><strong style="color:#fff;font-size:18px;display:block;margin-bottom:8px">SwiftMove Logistics</strong><p style="margin:0 0 12px;color:#b9c7e4;max-width:34ch">International ocean, air, road, warehousing, and customs logistics built on clear pricing and live visibility.</p><p style="margin:0;color:#93a6ce;font-size:13.5px">quotes@swiftmovelogistics.com &middot; +1 (555) 010-0199</p></div><div class="footer-col"><h4>Services</h4><a href="/air">Air Freight</a><a href="/ocean">Ocean Freight</a><a href="/road">Road Transport</a><a href="/warehousing">Warehousing</a><a href="/customs">Customs Clearance</a><a href="/door-to-door">Door-to-Door Delivery</a></div><div class="footer-col"><h4>Company</h4><a href="/about">About Us</a><a href="/industries">Industries We Serve</a><a href="/network">Global Network</a><a href="/faqs">FAQs</a><a href="/contact">Contact Us</a></div><div class="footer-col"><h4>Platform</h4><a href="/tracking">Track a Shipment</a><a href="/portal">Customer Portal</a><a href="/admin">Admin Console</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></div></div><div class="w footer-legal"><span>&copy; 2026 SwiftMove Logistics. All rights reserved.</span><span><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></span></div></footer>
+<a class="fab wa" href="https://wa.me/15550100199?text=Hello%20SwiftMove%2C%20I%20need%20help%20with%20a%20shipment." target="_blank" rel="noopener">WhatsApp us</a>
+<script src="/app.js"></script>
+<script type="module" src="/portal.js"></script>
+</body>
+</html>

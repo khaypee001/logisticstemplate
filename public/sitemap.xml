@@ -2,13 +2,19 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://swiftmovelogistics.com/</loc><priority>1.0</priority></url>
   <url><loc>https://swiftmovelogistics.com/services</loc><priority>0.9</priority></url>
-  <url><loc>https://swiftmovelogistics.com/ocean</loc><priority>0.8</priority></url>
   <url><loc>https://swiftmovelogistics.com/air</loc><priority>0.8</priority></url>
+  <url><loc>https://swiftmovelogistics.com/ocean</loc><priority>0.8</priority></url>
   <url><loc>https://swiftmovelogistics.com/road</loc><priority>0.8</priority></url>
+  <url><loc>https://swiftmovelogistics.com/warehousing</loc><priority>0.8</priority></url>
   <url><loc>https://swiftmovelogistics.com/customs</loc><priority>0.8</priority></url>
-  <url><loc>https://swiftmovelogistics.com/tracking</loc><priority>0.8</priority></url>
+  <url><loc>https://swiftmovelogistics.com/door-to-door</loc><priority>0.8</priority></url>
+  <url><loc>https://swiftmovelogistics.com/industries</loc><priority>0.8</priority></url>
+  <url><loc>https://swiftmovelogistics.com/network</loc><priority>0.8</priority></url>
+  <url><loc>https://swiftmovelogistics.com/faqs</loc><priority>0.7</priority></url>
   <url><loc>https://swiftmovelogistics.com/about</loc><priority>0.7</priority></url>
+  <url><loc>https://swiftmovelogistics.com/tracking</loc><priority>0.9</priority></url>
   <url><loc>https://swiftmovelogistics.com/contact</loc><priority>0.9</priority></url>
+  <url><loc>https://swiftmovelogistics.com/portal</loc><priority>0.6</priority></url>
   <url><loc>https://swiftmovelogistics.com/privacy</loc><priority>0.3</priority></url>
   <url><loc>https://swiftmovelogistics.com/terms</loc><priority>0.3</priority></url>
 </urlset>
