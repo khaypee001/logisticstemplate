@@ -237,7 +237,7 @@ async function verifyAdminCaller(req) {
     throw err;
   }
 
-  // Verify explicit membership in /admins/{uid} via Firestore REST with the caller's token
+  // Verify explicit membership in /admins/{uid} or customer document role == 'admin' via Firestore REST
   const { restBase } = getDbUrls();
   const adminDocUrl = `${restBase}/admins/${encodeURIComponent(uid)}?key=${encodeURIComponent(
     firebaseConfig.apiKey
@@ -249,6 +249,23 @@ async function verifyAdminCaller(req) {
 
   if (adminResp.ok) {
     return { uid, email, idToken };
+  }
+
+  const custDocUrl = `${restBase}/customers/${encodeURIComponent(uid)}?key=${encodeURIComponent(
+    firebaseConfig.apiKey
+  )}`;
+  const custResp = await fetch(custDocUrl, {
+    headers: { Authorization: `Bearer ${idToken}` },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (custResp.ok) {
+    try {
+      const custData = await custResp.json();
+      const decoded = decodeFirestoreValue(custData);
+      if (decoded && decoded.role === 'admin') {
+        return { uid, email, idToken };
+      }
+    } catch {}
   }
 
   const err = new Error('Forbidden: administrator authorization required');

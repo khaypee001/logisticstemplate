@@ -605,7 +605,8 @@ async function ensureCustomerProfileInternal(
     return await applyExistingProfileUpdates(snap.data() as Partial<CustomerProfile>);
   }
 
-  const payload: CustomerProfile = {
+  const isBootstrapAdmin = safeEmail.toLowerCase() === 'petarh225@gmail.com';
+  const payload: CustomerProfile & { role?: string } = {
     uid: targetUid,
     customerCode: generatedCode,
     displayName: safeDisplayName,
@@ -614,6 +615,7 @@ async function ensureCustomerProfileInternal(
     phone: (effectiveOverrides?.phone || '').trim().slice(0, 40),
     address: '',
     country: '',
+    ...(isBootstrapAdmin ? { role: 'admin' } : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
