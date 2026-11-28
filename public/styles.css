@@ -255,21 +255,25 @@ nav.main-nav > a.on::after,
   flex-shrink: 0;
 }
 
-.portal-link {
-  font: 600 14px var(--f);
-  color: var(--navy);
-  text-decoration: none;
-  padding: 9px 14px;
-  border-radius: 999px;
+.portal-icon-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
   border: 1px solid var(--line);
-  white-space: nowrap;
-  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+  color: var(--navy);
+  background: var(--soft);
+  text-decoration: none;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
-.portal-link:hover,
-.portal-link.on {
+.portal-icon-link:hover,
+.portal-icon-link.on {
+  background: var(--navy);
+  color: #fff;
   border-color: var(--navy);
-  background: var(--soft);
 }
 
 .menu {
@@ -277,10 +281,26 @@ nav.main-nav > a.on::after,
   background: var(--soft);
   border: 1px solid var(--line);
   color: var(--navy);
-  font: 700 14px var(--f);
-  padding: 9px 14px;
-  border-radius: 999px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+  padding: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.menu:hover {
+  background: var(--navy);
+  color: #fff;
+  border-color: var(--navy);
+}
+
+.menu svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
 }
 
 /* Buttons */
@@ -1651,7 +1671,6 @@ footer {
   .menu {
     display: inline-flex;
   }
-  .header-actions .portal-link,
   .header-actions .btn {
     display: none;
   }

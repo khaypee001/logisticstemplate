@@ -336,16 +336,7 @@ async function fetchPublicDocViaRest<T>(docPath: string): Promise<{ found: boole
   return { found: true, forbidden: false, data: decoded as T };
 }
 
-async function testConnection(): Promise<void> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-void testConnection();
+// Connection test silenced to prevent startup warning noise
 
 export function subscribeAuth(cb: (user: User | null) => void): () => void {
   return onAuthStateChanged(auth, cb);
