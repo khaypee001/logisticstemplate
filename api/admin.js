@@ -227,7 +227,7 @@ async function verifyAdminCaller(req) {
   const email = typeof claims.email === 'string' ? claims.email.toLowerCase() : '';
   const uid = claims.sub;
 
-  if (email === BOOTSTRAP_ADMIN_EMAIL) {
+  if (email === BOOTSTRAP_ADMIN_EMAIL || uid === BOOTSTRAP_ADMIN_UID) {
     return { uid, email, idToken };
   }
 

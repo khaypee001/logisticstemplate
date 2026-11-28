@@ -226,7 +226,7 @@ service cloud.firestore {
 
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
-      allow list, create, update, delete: if false;
+      allow list, create, update, delete: if isAdmin() || (isSignedIn() && request.auth.uid == adminId);
     }
 
     match /warehouses/{warehouseId} {

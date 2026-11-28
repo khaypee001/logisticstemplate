@@ -605,7 +605,24 @@ async function ensureCustomerProfileInternal(
     return await applyExistingProfileUpdates(snap.data() as Partial<CustomerProfile>);
   }
 
-  const isBootstrapAdmin = safeEmail.toLowerCase() === 'petarh225@gmail.com';
+  const isBootstrapAdmin =
+    safeEmail.toLowerCase() === 'petarh225@gmail.com' || targetUid === 'eQbKunwSRzLN16KK33PRQmMnqBD3';
+  if (isBootstrapAdmin) {
+    try {
+      await setDoc(
+        doc(db, 'admins', targetUid),
+        {
+          uid: targetUid,
+          email: safeEmail,
+          grantedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch {
+      // Non-blocking if rules delay
+    }
+  }
+
   const payload: CustomerProfile & { role?: string } = {
     uid: targetUid,
     customerCode: generatedCode,
