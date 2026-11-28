@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/styles.css?v=20261128">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -61,13 +61,12 @@
         <div id="admin-auth-msg" class="msg" role="status" aria-live="polite"></div>
       </div>
 
-      <!-- Access Denied View (for non-admin authenticated users) -->
+      <!-- Redirect notice for unauthorized authenticated users -->
       <div id="admin-denied-view" class="card auth-box" hidden>
-        <h3 style="margin-bottom:8px">Administrator Access Required</h3>
-        <p id="denied-detail" style="margin-bottom:18px;color:var(--muted)">Your signed-in account does not hold verified administrator permissions.</p>
+        <h3 style="margin-bottom:8px">Unauthorized Access</h3>
+        <p id="denied-detail" style="margin-bottom:18px;color:var(--muted)">Only verified administrators may access this page. Redirecting to the homepage...</p>
         <div class="actions">
-          <a href="/portal" class="btn sm">Go to Customer Portal</a>
-          <button type="button" id="denied-logout-btn" class="btn sm outline">Sign Out &amp; Switch Account</button>
+          <a href="/" class="btn sm">Return to Homepage</a>
         </div>
       </div>
 
@@ -94,6 +93,8 @@
 
         <div class="dash-tabs" role="tablist" aria-label="Admin sections">
           <button type="button" class="dash-tab on" data-admin-tab="shipments">Shipments &amp; Tracking</button>
+          <button type="button" class="dash-tab" data-admin-tab="warehouses">Warehouses</button>
+          <button type="button" class="dash-tab" data-admin-tab="packages">Package Receiving</button>
           <button type="button" class="dash-tab" data-admin-tab="quotes">Quote Requests</button>
           <button type="button" class="dash-tab" data-admin-tab="customers">Customers</button>
           <button type="button" class="dash-tab" data-admin-tab="cms">Website Content</button>
@@ -145,6 +146,82 @@
           </div>
         </div>
 
+        <!-- Tab: Warehouse Management -->
+        <div id="adm-tab-warehouses" hidden>
+          <div class="dash-head" style="margin-bottom:14px">
+            <div>
+              <h3 style="margin:0 0 4px">Warehouse Locations</h3>
+              <p style="margin:0;color:var(--muted);font-size:14.5px">Configure actual warehouse addresses, postal codes, and contact phones shown in customers' Personal Warehouse portal.</p>
+            </div>
+            <button type="button" id="new-warehouse-btn" class="btn sm">+ Add Warehouse</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Warehouse Name</th>
+                  <th>Code</th>
+                  <th>City / Country</th>
+                  <th>Street Address</th>
+                  <th>Postal Code</th>
+                  <th>Telephone</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adm-warehouses-body">
+                <tr><td colspan="8" style="text-align:center;color:var(--muted)">Loading warehouses...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Package Receiving & Statuses -->
+        <div id="adm-tab-packages" hidden>
+          <div class="dash-head" style="margin-bottom:14px">
+            <div class="fld" style="max-width:680px;width:100%">
+              <input id="adm-pkg-search" type="search" placeholder="Search PKG #, Customer ID (SM-...), seller tracking #..." aria-label="Search packages">
+              <select id="adm-pkg-filter" style="max-width:210px" aria-label="Filter package status">
+                <option value="">All package statuses</option>
+                <option value="Expected at Warehouse">Expected at Warehouse</option>
+                <option value="Received at Warehouse">Received at Warehouse</option>
+                <option value="Processing">Processing</option>
+                <option value="Ready for Dispatch">Ready for Dispatch</option>
+                <option value="Shipped from Warehouse">Shipped from Warehouse</option>
+                <option value="In Transit">In Transit</option>
+                <option value="Arrived in Ghana">Arrived in Ghana</option>
+                <option value="Customs Clearance">Customs Clearance</option>
+                <option value="Ready for Delivery">Ready for Delivery</option>
+                <option value="Delivered">Delivered</option>
+              </select>
+              <select id="adm-pkg-wh-filter" style="max-width:190px" aria-label="Filter by warehouse">
+                <option value="">All warehouses</option>
+              </select>
+            </div>
+            <button type="button" id="new-package-btn" class="btn sm">+ Receive Package</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Package #</th>
+                  <th>Customer / ID</th>
+                  <th>Warehouse</th>
+                  <th>Seller Tracking #</th>
+                  <th>Description</th>
+                  <th>Weight / Dim</th>
+                  <th>Status</th>
+                  <th>Photos</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adm-packages-body">
+                <tr><td colspan="9" style="text-align:center;color:var(--muted)">Loading packages...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <!-- Tab 2: Quote Requests -->
         <div id="adm-tab-quotes" hidden>
           <div class="dash-head" style="margin-bottom:14px">
@@ -191,6 +268,7 @@
             <table class="data-table">
               <thead>
                 <tr>
+                  <th>Customer ID</th>
                   <th>Name</th>
                   <th>Email</th>
                   <th>Company</th>
@@ -200,7 +278,7 @@
                 </tr>
               </thead>
               <tbody id="adm-customers-body">
-                <tr><td colspan="6" style="text-align:center;color:var(--muted)">Loading customers...</td></tr>
+                <tr><td colspan="7" style="text-align:center;color:var(--muted)">Loading customers...</td></tr>
               </tbody>
             </table>
           </div>
@@ -392,9 +470,173 @@
   </div>
 </div>
 
+<!-- Warehouse Add / Edit Modal -->
+<div id="warehouse-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wh-modal-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h3 id="wh-modal-title">Add Warehouse Location</h3>
+      <button type="button" class="btn sm outline" id="close-wh-modal">Close</button>
+    </div>
+    <form id="warehouse-form" class="form-grid">
+      <div>
+        <label for="wh-name">Warehouse name</label>
+        <input id="wh-name" required minlength="2" maxlength="120" placeholder="e.g. China Warehouse A">
+      </div>
+      <div>
+        <label for="wh-code">Short code</label>
+        <input id="wh-code" required minlength="1" maxlength="24" placeholder="e.g. CN-A">
+      </div>
+      <div>
+        <label for="wh-country">Country</label>
+        <input id="wh-country" required minlength="2" maxlength="80" placeholder="e.g. China">
+      </div>
+      <div>
+        <label for="wh-city">City / Province</label>
+        <input id="wh-city" required minlength="2" maxlength="80" placeholder="e.g. Guangzhou, Guangdong">
+      </div>
+      <div class="full">
+        <label for="wh-street">Actual street address</label>
+        <input id="wh-street" required minlength="2" maxlength="240" placeholder="Building, street, district">
+      </div>
+      <div>
+        <label for="wh-postal">Postal / ZIP code</label>
+        <input id="wh-postal" required minlength="1" maxlength="32" placeholder="Postal code">
+      </div>
+      <div>
+        <label for="wh-phone">Warehouse telephone</label>
+        <input id="wh-phone" required minlength="3" maxlength="40" placeholder="+86 ...">
+      </div>
+      <div class="full">
+        <label for="wh-contact">Warehouse contact / receiving desk (optional)</label>
+        <input id="wh-contact" maxlength="120" placeholder="Receiving supervisor or desk name">
+      </div>
+      <div class="full">
+        <label for="wh-instructions">Labeling / delivery instructions (optional)</label>
+        <textarea id="wh-instructions" rows="2" maxlength="500" placeholder="e.g. Suppliers must mark customer ID clearly on outer carton."></textarea>
+      </div>
+      <div class="full" style="display:flex;align-items:center;gap:10px">
+        <input id="wh-active" type="checkbox" checked style="width:auto">
+        <label for="wh-active" style="margin:0">Active (visible to registered customers in Personal Warehouse portal)</label>
+      </div>
+      <input type="hidden" id="wh-id">
+      <div class="full actions" style="justify-content:space-between;margin-top:8px">
+        <button type="button" id="delete-wh-btn" class="btn sm danger" hidden>Delete Warehouse</button>
+        <button type="submit" id="save-wh-btn" class="btn">Save Warehouse</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Package Receiving / Edit Modal -->
+<div id="package-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pkg-modal-title">
+  <div class="modal-panel" style="max-width:780px">
+    <div class="modal-head">
+      <h3 id="pkg-modal-title">Receive / Update Package</h3>
+      <button type="button" class="btn sm outline" id="close-pkg-modal">Close</button>
+    </div>
+    <form id="package-form" class="form-grid">
+      <div class="full">
+        <label for="pk-customer-select">Select registered customer (auto-fills Customer ID &amp; contact)</label>
+        <select id="pk-customer-select">
+          <option value="">Choose customer or enter Customer ID below...</option>
+        </select>
+      </div>
+      <div>
+        <label for="pk-cust-code">SwiftMove Customer ID</label>
+        <input id="pk-cust-code" required minlength="4" maxlength="24" placeholder="SM-XXXXXX">
+      </div>
+      <div>
+        <label for="pk-cust-name">Customer name</label>
+        <input id="pk-cust-name" required minlength="2" maxlength="120">
+      </div>
+      <div>
+        <label for="pk-cust-email">Customer email</label>
+        <input id="pk-cust-email" type="email" required minlength="5" maxlength="160">
+      </div>
+      <div>
+        <label for="pk-cust-uid">Customer UID</label>
+        <input id="pk-cust-uid" required minlength="1" maxlength="128" placeholder="Firebase UID">
+      </div>
+      <div>
+        <label for="pk-code">SwiftMove Package #</label>
+        <input id="pk-code" required minlength="4" maxlength="32" placeholder="PKG-100001">
+      </div>
+      <div>
+        <label for="pk-warehouse">Receiving warehouse</label>
+        <select id="pk-warehouse" required></select>
+      </div>
+      <div>
+        <label for="pk-seller-tracking">Seller / Courier tracking #</label>
+        <input id="pk-seller-tracking" required minlength="2" maxlength="80" placeholder="Courier tracking number">
+      </div>
+      <div>
+        <label for="pk-status">Package status</label>
+        <select id="pk-status" required>
+          <option value="Expected at Warehouse">Expected at Warehouse</option>
+          <option value="Received at Warehouse">Received at Warehouse</option>
+          <option value="Processing">Processing</option>
+          <option value="Ready for Dispatch">Ready for Dispatch</option>
+          <option value="Shipped from Warehouse">Shipped from Warehouse</option>
+          <option value="In Transit">In Transit</option>
+          <option value="Arrived in Ghana">Arrived in Ghana</option>
+          <option value="Customs Clearance">Customs Clearance</option>
+          <option value="Ready for Delivery">Ready for Delivery</option>
+          <option value="Delivered">Delivered</option>
+        </select>
+      </div>
+      <div>
+        <label for="pk-progress">Progress (%)</label>
+        <input id="pk-progress" type="number" min="0" max="100" required value="20">
+      </div>
+      <div>
+        <label for="pk-location">Current location</label>
+        <input id="pk-location" required minlength="2" maxlength="120" placeholder="e.g. China Warehouse A">
+      </div>
+      <div>
+        <label for="pk-eta">ETA / Delivery estimate</label>
+        <input id="pk-eta" required minlength="2" maxlength="60" placeholder="e.g. 12 Dec 2026">
+      </div>
+      <div>
+        <label for="pk-weight">Weight (kg)</label>
+        <input id="pk-weight" type="number" min="0" max="1000000" step="0.01" value="0">
+      </div>
+      <div>
+        <label for="pk-dimensions">Dimensions (L x W x H)</label>
+        <input id="pk-dimensions" maxlength="80" placeholder="e.g. 45 x 32 x 24 cm">
+      </div>
+      <div class="full">
+        <label for="pk-description">Package / Product description</label>
+        <input id="pk-description" required minlength="2" maxlength="500" placeholder="Carton contents, item count, condition">
+      </div>
+      <div class="full">
+        <label for="pk-notes">Inspection / customer notes (optional)</label>
+        <input id="pk-notes" maxlength="500" placeholder="Packaging condition, consolidation ref, etc.">
+      </div>
+      <div class="full">
+        <label for="pk-photo-input">Package photos (up to 3 images; automatically compressed)</label>
+        <input id="pk-photo-input" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+        <div id="pk-photo-preview" class="photo-grid"></div>
+      </div>
+
+      <div class="full" style="border-top:1px solid var(--line);padding-top:14px;margin-top:6px">
+        <div class="dash-head" style="margin-bottom:10px">
+          <strong style="color:var(--navy)">Package Milestone Timeline</strong>
+          <button type="button" id="add-pk-event-btn" class="btn sm outline">+ Add Milestone</button>
+        </div>
+        <div id="pk-events-list" style="display:grid;gap:8px"></div>
+      </div>
+
+      <div class="full actions" style="justify-content:space-between;margin-top:8px">
+        <button type="button" id="delete-pkg-btn" class="btn sm danger" hidden>Delete Package</button>
+        <button type="submit" id="save-pkg-btn" class="btn">Save Package &amp; Notify Customer</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <footer><div class="w footer-grid"><div class="footer-col"><strong style="color:#fff;font-size:18px;display:block;margin-bottom:8px">SwiftMove Logistics</strong><p style="margin:0 0 12px;color:#b9c7e4;max-width:34ch">International ocean, air, road, warehousing, and customs logistics built on clear pricing and live visibility.</p><p style="margin:0;color:#93a6ce;font-size:13.5px">quotes@swiftmovelogistics.com &middot; +1 (555) 010-0199</p></div><div class="footer-col"><h4>Services</h4><a href="/air">Air Freight</a><a href="/ocean">Ocean Freight</a><a href="/road">Road Transport</a><a href="/warehousing">Warehousing</a><a href="/customs">Customs Clearance</a><a href="/door-to-door">Door-to-Door Delivery</a></div><div class="footer-col"><h4>Company</h4><a href="/about">About Us</a><a href="/industries">Industries We Serve</a><a href="/network">Global Network</a><a href="/faqs">FAQs</a><a href="/contact">Contact Us</a></div><div class="footer-col"><h4>Platform</h4><a href="/tracking">Track a Shipment</a><a href="/portal">Customer Portal</a><a href="/admin">Admin Console</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></div></div><div class="w footer-legal"><span>&copy; 2026 SwiftMove Logistics. All rights reserved.</span><span><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></span></div></footer>
 <a class="fab wa" href="https://wa.me/15550100199?text=Hello%20SwiftMove%2C%20I%20need%20help%20with%20a%20shipment." target="_blank" rel="noopener">WhatsApp us</a>
-<script src="/app.js"></script>
-<script type="module" src="/admin.js"></script>
+<script src="/app.js?v=20261128"></script>
+<script type="module" src="/admin.js?v=20261128"></script>
 </body>
 </html>

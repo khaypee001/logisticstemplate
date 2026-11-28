@@ -4,17 +4,13 @@ import {
   signInWithEmail,
   logoutUser,
   checkIsAdmin,
-  loadSiteContent,
-  adminListAllShipments,
-  adminSaveShipment,
-  adminDeleteShipment,
-  adminListAllCustomers,
-  adminListAllQuotes,
-  adminUpdateQuote,
-  adminSaveSiteContent,
-  adminSeedDefaultShipments,
+  getFreshIdToken,
+  verifyAdminViaApi,
+  PACKAGE_STATUS_PROGRESS,
   formatTimestamp,
-} from '/firebase-client.js';
+} from '/firebase-client.js?v=20261128';
+
+const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -29,19 +25,88 @@ const adminMsg = document.getElementById('admin-msg');
 const shipmentsBody = document.getElementById('adm-shipments-body');
 const quotesBody = document.getElementById('adm-quotes-body');
 const customersBody = document.getElementById('adm-customers-body');
+const warehousesBody = document.getElementById('adm-warehouses-body');
+const packagesBody = document.getElementById('adm-packages-body');
 
 const shipmentModal = document.getElementById('shipment-modal');
 const quoteModal = document.getElementById('quote-modal');
+const warehouseModal = document.getElementById('warehouse-modal');
+const packageModal = document.getElementById('package-modal');
 const eventsListEl = document.getElementById('events-list');
+const pkEventsListEl = document.getElementById('pk-events-list');
+const pkPhotoPreviewEl = document.getElementById('pk-photo-preview');
 const deleteShipBtn = document.getElementById('delete-ship-btn');
+const deleteWhBtn = document.getElementById('delete-wh-btn');
+const deletePkgBtn = document.getElementById('delete-pkg-btn');
 
 let activeAdmin = null;
 let allShipments = [];
 let allQuotes = [];
 let allCustomers = [];
+let allWarehouses = [];
+let allPackages = [];
 let editingShipmentIsNew = false;
+let editingWarehouseIsNew = false;
+let editingPackageIsNew = false;
+let editingPackagePhotos = [];
 let editingQuoteId = null;
 let deleteArmed = false;
+let deleteWhArmed = false;
+let deletePkgArmed = false;
+
+function redirectUnauthorized() {
+  activeAdmin = null;
+  allShipments = [];
+  allQuotes = [];
+  allCustomers = [];
+  allWarehouses = [];
+  allPackages = [];
+  if (adminView) adminView.hidden = true;
+  if (authView) authView.hidden = true;
+  if (deniedView) deniedView.hidden = false;
+  window.location.replace('/');
+}
+
+async function adminApiFetch(action, options = {}) {
+  const token = await getFreshIdToken(false);
+  if (!token) {
+    redirectUnauthorized();
+    throw new Error('Authentication required');
+  }
+
+  const method = options.method || 'GET';
+  const headers = {
+    Authorization: `Bearer ${token}`,
+  };
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const resp = await fetch(`/api/admin?action=${encodeURIComponent(action)}`, {
+    method,
+    headers,
+    cache: 'no-store',
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch {
+    data = null;
+  }
+
+  if (resp.status === 401 || resp.status === 403) {
+    redirectUnauthorized();
+    throw new Error((data && data.error) || 'Administrator authorization required');
+  }
+
+  if (!resp.ok || !data?.ok) {
+    throw new Error((data && data.error) || 'Admin request failed');
+  }
+
+  return data;
+}
 
 function showMsg(el, text, kind = 'ok') {
   if (!el) return;
@@ -56,9 +121,9 @@ function showMsg(el, text, kind = 'ok') {
 
 function statusClass(status) {
   const s = String(status || '').toLowerCase();
-  if (s === 'delivered' || s === 'approved' || s === 'quoted') return 'ok';
+  if (s === 'delivered' || s === 'approved' || s === 'quoted' || s === 'ready for delivery') return 'ok';
   if (s === 'on hold' || s === 'archived') return 'err';
-  if (s === 'customs clearance' || s === 'requested' || s === 'new') return 'warn';
+  if (s === 'customs clearance' || s === 'requested' || s === 'new' || s === 'expected at warehouse') return 'warn';
   return 'info';
 }
 
@@ -109,7 +174,7 @@ document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
     const target = btn.getAttribute('data-admin-tab');
     document.querySelectorAll('[data-admin-tab]').forEach((b) => b.classList.remove('on'));
     btn.classList.add('on');
-    ['shipments', 'quotes', 'customers', 'cms'].forEach((id) => {
+    ['shipments', 'warehouses', 'packages', 'quotes', 'customers', 'cms'].forEach((id) => {
       const panel = document.getElementById(`adm-tab-${id}`);
       if (panel) panel.hidden = id !== target;
     });
@@ -201,12 +266,12 @@ function renderCustomers() {
   const term = (document.getElementById('adm-cust-search')?.value || '').trim().toLowerCase();
   const filtered = allCustomers.filter((c) => {
     if (!term) return true;
-    const hay = `${c.displayName} ${c.email} ${c.company || ''} ${c.country || ''}`.toLowerCase();
+    const hay = `${c.customerCode || ''} ${c.displayName} ${c.email} ${c.company || ''} ${c.country || ''}`.toLowerCase();
     return hay.includes(term);
   });
 
   if (filtered.length === 0) {
-    customersBody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No customers found.</td></tr>';
+    customersBody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No customers found.</td></tr>';
     return;
   }
 
@@ -214,6 +279,7 @@ function renderCustomers() {
     .map(
       (c) => `
       <tr>
+        <td><strong>${esc(c.customerCode || '—')}</strong></td>
         <td><strong>${esc(c.displayName)}</strong></td>
         <td>${esc(c.email)}</td>
         <td>${esc(c.company || '—')}</td>
@@ -223,6 +289,98 @@ function renderCustomers() {
       </tr>`
     )
     .join('');
+}
+
+function renderWarehouses() {
+  if (!warehousesBody) return;
+  const whFilter = document.getElementById('adm-pkg-wh-filter');
+  if (whFilter) {
+    const cur = whFilter.value;
+    whFilter.innerHTML =
+      '<option value="">All warehouses</option>' +
+      allWarehouses.map((w) => `<option value="${esc(w.warehouseId)}">${esc(w.name)}</option>`).join('');
+    whFilter.value = cur;
+  }
+
+  if (allWarehouses.length === 0) {
+    warehousesBody.innerHTML =
+      '<tr><td colspan="8" style="text-align:center;color:var(--muted)">No warehouses configured yet. Click "+ Add Warehouse" to set up China Warehouse A, China Warehouse C, or other hubs.</td></tr>';
+    return;
+  }
+
+  warehousesBody.innerHTML = allWarehouses
+    .map(
+      (w) => `
+      <tr>
+        <td><strong>${esc(w.name)}</strong></td>
+        <td>${esc(w.code)}</td>
+        <td>${esc(w.city)}, ${esc(w.country)}</td>
+        <td>${esc(w.streetAddress)}</td>
+        <td>${esc(w.postalCode)}</td>
+        <td>${esc(w.phone)}</td>
+        <td><span class="status-text ${w.active ? 'ok' : 'err'}">${w.active ? 'Active' : 'Hidden'}</span></td>
+        <td><button type="button" class="btn sm outline" data-edit-wh="${esc(w.warehouseId)}">Edit</button></td>
+      </tr>`
+    )
+    .join('');
+
+  warehousesBody.querySelectorAll('[data-edit-wh]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-edit-wh');
+      const found = allWarehouses.find((w) => w.warehouseId === id);
+      if (found) openWarehouseModal(found, false);
+    });
+  });
+}
+
+function renderPackages() {
+  if (!packagesBody) return;
+  const term = (document.getElementById('adm-pkg-search')?.value || '').trim().toLowerCase();
+  const statusVal = document.getElementById('adm-pkg-filter')?.value || '';
+  const whVal = document.getElementById('adm-pkg-wh-filter')?.value || '';
+
+  const filtered = allPackages.filter((p) => {
+    if (statusVal && p.status !== statusVal) return false;
+    if (whVal && p.warehouseId !== whVal) return false;
+    if (!term) return true;
+    const hay = `${p.packageCode} ${p.customerCode} ${p.customerName} ${p.customerEmail} ${p.sellerTrackingNumber} ${p.description} ${p.warehouseName}`.toLowerCase();
+    return hay.includes(term);
+  });
+
+  if (filtered.length === 0) {
+    packagesBody.innerHTML =
+      '<tr><td colspan="9" style="text-align:center;color:var(--muted)">No packages match your filter. Click "+ Receive Package" to register an incoming parcel.</td></tr>';
+    return;
+  }
+
+  packagesBody.innerHTML = filtered
+    .map((p) => {
+      const dimWeight = [p.weightKg > 0 ? `${p.weightKg} kg` : 'Pending', p.dimensions || '']
+        .filter(Boolean)
+        .join(' · ');
+      const photoCount = Array.isArray(p.photos) ? p.photos.length : 0;
+      return `
+      <tr>
+        <td><strong>${esc(p.packageCode)}</strong></td>
+        <td><div><strong>${esc(p.customerCode)}</strong> · ${esc(p.customerName)}</div><div style="font-size:12px;color:var(--muted)">${esc(p.customerEmail)}</div></td>
+        <td>${esc(p.warehouseName)}</td>
+        <td>${esc(p.sellerTrackingNumber)}</td>
+        <td>${esc(p.description)}</td>
+        <td>${esc(dimWeight)}</td>
+        <td><span class="status-text ${statusClass(p.status)}">${esc(p.status)}</span> (${esc(p.progress)}%)</td>
+        <td>${photoCount > 0 ? `${photoCount} photo${photoCount > 1 ? 's' : ''}` : '—'}</td>
+        <td><button type="button" class="btn sm outline" data-edit-pkg="${esc(p.packageCode)}">Update / Photos</button></td>
+      </tr>`;
+    })
+    .join('');
+
+  packagesBody.querySelectorAll('[data-edit-pkg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const code = btn.getAttribute('data-edit-pkg');
+      const found = allPackages.find((p) => p.packageCode === code);
+      if (found) openPackageModal(found, false);
+    });
+  });
 }
 
 function appendEventRow(ev = { title: '', location: '', time: '', state: 'done' }) {
@@ -331,26 +489,29 @@ document.getElementById('shipment-form')?.addEventListener('submit', async (e) =
   showMsg(adminMsg, '');
   try {
     const trackingNumber = document.getElementById('sh-tracking').value.trim().toUpperCase();
-    await adminSaveShipment(
-      {
-        trackingNumber,
-        customerUid: document.getElementById('sh-cust-uid').value,
-        customerName: document.getElementById('sh-cust-name').value,
-        customerEmail: document.getElementById('sh-cust-email').value,
-        mode: document.getElementById('sh-mode').value,
-        origin: document.getElementById('sh-origin').value,
-        destination: document.getElementById('sh-dest').value,
-        currentLocation: document.getElementById('sh-loc').value,
-        status: document.getElementById('sh-status').value,
-        progress: Number(document.getElementById('sh-progress').value) || 0,
-        eta: document.getElementById('sh-eta').value,
-        weightKg: Number(document.getElementById('sh-weight').value) || 0,
-        carrierRef: document.getElementById('sh-carrier').value,
-        cargoDescription: document.getElementById('sh-cargo').value,
-        events: collectEvents(),
+    await adminApiFetch('save-shipment', {
+      method: 'POST',
+      body: {
+        isNew: editingShipmentIsNew,
+        shipment: {
+          trackingNumber,
+          customerUid: document.getElementById('sh-cust-uid').value,
+          customerName: document.getElementById('sh-cust-name').value,
+          customerEmail: document.getElementById('sh-cust-email').value,
+          mode: document.getElementById('sh-mode').value,
+          origin: document.getElementById('sh-origin').value,
+          destination: document.getElementById('sh-dest').value,
+          currentLocation: document.getElementById('sh-loc').value,
+          status: document.getElementById('sh-status').value,
+          progress: Number(document.getElementById('sh-progress').value) || 0,
+          eta: document.getElementById('sh-eta').value,
+          weightKg: Number(document.getElementById('sh-weight').value) || 0,
+          carrierRef: document.getElementById('sh-carrier').value,
+          cargoDescription: document.getElementById('sh-cargo').value,
+          events: collectEvents(),
+        },
       },
-      editingShipmentIsNew
-    );
+    });
     shipmentModal?.classList.remove('open');
     showMsg(adminMsg, `Shipment ${trackingNumber} saved and synced to live public tracking.`, 'ok');
     await loadAdminWorkspace();
@@ -370,7 +531,10 @@ deleteShipBtn?.addEventListener('click', async () => {
   }
   deleteShipBtn.disabled = true;
   try {
-    await adminDeleteShipment(id);
+    await adminApiFetch('delete-shipment', {
+      method: 'POST',
+      body: { trackingNumber: id },
+    });
     shipmentModal?.classList.remove('open');
     showMsg(adminMsg, `Shipment ${id} deleted.`, 'ok');
     await loadAdminWorkspace();
@@ -387,8 +551,8 @@ document.getElementById('seed-shipments-btn')?.addEventListener('click', async (
   btn.disabled = true;
   showMsg(adminMsg, '');
   try {
-    const count = await adminSeedDefaultShipments();
-    showMsg(adminMsg, `Seeded ${count} initial shipments (SM-204817, SM-883410, SM-519024) into Firestore.`, 'ok');
+    const res = await adminApiFetch('seed-shipments', { method: 'POST', body: {} });
+    showMsg(adminMsg, `Seeded ${res.seeded || 3} initial shipments (SM-204817, SM-883410, SM-519024) into Firestore.`, 'ok');
     await loadAdminWorkspace();
   } catch (err) {
     showMsg(adminMsg, err?.message || 'Seeding failed.', 'err');
@@ -423,6 +587,424 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     shipmentModal?.classList.remove('open');
     quoteModal?.classList.remove('open');
+    warehouseModal?.classList.remove('open');
+    packageModal?.classList.remove('open');
+  }
+});
+
+// Warehouse Modal
+function openWarehouseModal(wh, isNew) {
+  editingWarehouseIsNew = isNew;
+  deleteWhArmed = false;
+  document.getElementById('wh-modal-title').textContent = isNew ? 'Add Warehouse Location' : `Edit ${wh.name}`;
+  document.getElementById('wh-id').value = wh.warehouseId || '';
+  document.getElementById('wh-name').value = wh.name || '';
+  document.getElementById('wh-code').value = wh.code || '';
+  document.getElementById('wh-country').value = wh.country || '';
+  document.getElementById('wh-city').value = wh.city || '';
+  document.getElementById('wh-street').value = wh.streetAddress || '';
+  document.getElementById('wh-postal').value = wh.postalCode || '';
+  document.getElementById('wh-phone').value = wh.phone || '';
+  document.getElementById('wh-contact').value = wh.contactName || '';
+  document.getElementById('wh-instructions').value = wh.instructions || '';
+  document.getElementById('wh-active').checked = wh.active !== false;
+
+  if (deleteWhBtn) {
+    deleteWhBtn.hidden = isNew;
+    deleteWhBtn.textContent = 'Delete Warehouse';
+  }
+  warehouseModal?.classList.add('open');
+}
+
+document.getElementById('new-warehouse-btn')?.addEventListener('click', () => {
+  openWarehouseModal({ active: true }, true);
+});
+document.getElementById('close-wh-modal')?.addEventListener('click', () => {
+  warehouseModal?.classList.remove('open');
+});
+warehouseModal?.addEventListener('click', (e) => {
+  if (e.target === warehouseModal) warehouseModal.classList.remove('open');
+});
+
+document.getElementById('warehouse-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('save-wh-btn');
+  if (btn) btn.disabled = true;
+  showMsg(adminMsg, '');
+  try {
+    const code = document.getElementById('wh-code').value.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    const existingId = document.getElementById('wh-id').value.trim();
+    const warehouseId = existingId || `wh-${code.toLowerCase()}-${Date.now().toString(36).slice(-4)}`;
+    await adminApiFetch('save-warehouse', {
+      method: 'POST',
+      body: {
+        isNew: editingWarehouseIsNew,
+        warehouse: {
+          warehouseId,
+          name: document.getElementById('wh-name').value,
+          code,
+          country: document.getElementById('wh-country').value,
+          city: document.getElementById('wh-city').value,
+          streetAddress: document.getElementById('wh-street').value,
+          postalCode: document.getElementById('wh-postal').value,
+          phone: document.getElementById('wh-phone').value,
+          contactName: document.getElementById('wh-contact').value,
+          instructions: document.getElementById('wh-instructions').value,
+          active: document.getElementById('wh-active').checked,
+        },
+      },
+    });
+    warehouseModal?.classList.remove('open');
+    showMsg(adminMsg, 'Warehouse location saved.', 'ok');
+    await loadAdminWorkspace();
+  } catch (err) {
+    showMsg(adminMsg, err?.message || 'Failed to save warehouse.', 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+deleteWhBtn?.addEventListener('click', async () => {
+  const warehouseId = document.getElementById('wh-id').value.trim();
+  if (!warehouseId) return;
+  if (!deleteWhArmed) {
+    deleteWhArmed = true;
+    deleteWhBtn.textContent = 'Confirm Delete';
+    return;
+  }
+  deleteWhBtn.disabled = true;
+  try {
+    await adminApiFetch('delete-warehouse', {
+      method: 'POST',
+      body: { warehouseId },
+    });
+    warehouseModal?.classList.remove('open');
+    showMsg(adminMsg, 'Warehouse removed.', 'ok');
+    await loadAdminWorkspace();
+  } catch (err) {
+    showMsg(adminMsg, err?.message || 'Failed to delete warehouse.', 'err');
+  } finally {
+    deleteWhBtn.disabled = false;
+    deleteWhArmed = false;
+  }
+});
+
+// Package Receiving & Status Modal
+function appendPackageEventRow(ev = { title: '', location: '', time: '', state: 'done' }) {
+  if (!pkEventsListEl) return;
+  const row = document.createElement('div');
+  row.className = 'ev-row';
+  row.style.cssText = 'display:grid;grid-template-columns:1.5fr 1fr 1fr 110px auto;gap:8px;align-items:center';
+  row.innerHTML = `
+    <input type="text" class="ev-title" placeholder="Milestone title" maxlength="140" value="${esc(ev.title)}" required>
+    <input type="text" class="ev-loc" placeholder="Location" maxlength="120" value="${esc(ev.location)}">
+    <input type="text" class="ev-time" placeholder="Time / ETA" maxlength="60" value="${esc(ev.time)}">
+    <select class="ev-state">
+      <option value="done" ${ev.state === 'done' ? 'selected' : ''}>Done</option>
+      <option value="current" ${ev.state === 'current' ? 'selected' : ''}>Current</option>
+      <option value="pending" ${ev.state === 'pending' ? 'selected' : ''}>Pending</option>
+    </select>
+    <button type="button" class="btn sm outline ev-remove" aria-label="Remove milestone">Remove</button>
+  `;
+  row.querySelector('.ev-remove')?.addEventListener('click', () => row.remove());
+  pkEventsListEl.appendChild(row);
+}
+
+function collectPackageEvents() {
+  if (!pkEventsListEl) return [];
+  return Array.from(pkEventsListEl.querySelectorAll('.ev-row'))
+    .map((row) => ({
+      title: row.querySelector('.ev-title').value.trim(),
+      location: row.querySelector('.ev-loc').value.trim(),
+      time: row.querySelector('.ev-time').value.trim(),
+      state: row.querySelector('.ev-state').value,
+    }))
+    .filter((ev) => ev.title.length > 0);
+}
+
+function renderPackagePhotoPreview() {
+  if (!pkPhotoPreviewEl) return;
+  const safe = editingPackagePhotos.filter((src) => SAFE_PHOTO_RE.test(src));
+  editingPackagePhotos = safe;
+  if (safe.length === 0) {
+    pkPhotoPreviewEl.innerHTML = '<span class="fine">No photos attached yet.</span>';
+    return;
+  }
+  pkPhotoPreviewEl.innerHTML = safe
+    .map(
+      (src, idx) => `
+      <div class="photo-thumb">
+        <img src="${src}" alt="Package photo ${idx + 1}">
+        <button type="button" data-rm-photo="${idx}" aria-label="Remove photo">&times;</button>
+      </div>`
+    )
+    .join('');
+
+  pkPhotoPreviewEl.querySelectorAll('[data-rm-photo]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-rm-photo'));
+      editingPackagePhotos = editingPackagePhotos.filter((_, i) => i !== idx);
+      renderPackagePhotoPreview();
+    });
+  });
+}
+
+function compressImageToDataUri(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onload = () => {
+        const maxDim = 800;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        let quality = 0.72;
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        while (dataUrl.length > 210000 && quality > 0.35) {
+          quality -= 0.12;
+          dataUrl = canvas.toDataURL('image/jpeg', quality);
+        }
+        if (dataUrl.length > 215000) {
+          reject(new Error('Photo is still too large after compression. Please choose a smaller image.'));
+          return;
+        }
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+document.getElementById('pk-photo-input')?.addEventListener('change', async (e) => {
+  const input = e.target;
+  const files = Array.from(input.files || []);
+  if (!files.length) return;
+  showMsg(adminMsg, '');
+  for (const file of files) {
+    if (editingPackagePhotos.length >= 3) {
+      showMsg(adminMsg, 'Maximum of 3 package photos allowed per parcel.', 'warn');
+      break;
+    }
+    try {
+      const dataUri = await compressImageToDataUri(file);
+      if (SAFE_PHOTO_RE.test(dataUri)) {
+        editingPackagePhotos.push(dataUri);
+      }
+    } catch (err) {
+      showMsg(adminMsg, err?.message || 'Failed to process image.', 'err');
+    }
+  }
+  input.value = '';
+  renderPackagePhotoPreview();
+});
+
+function populatePackageModalSelects() {
+  const custSelect = document.getElementById('pk-customer-select');
+  if (custSelect) {
+    custSelect.innerHTML =
+      '<option value="">Choose registered customer (or enter Customer ID below)...</option>' +
+      allCustomers
+        .map(
+          (c) =>
+            `<option value="${esc(c.uid)}">${esc(c.customerCode || 'SM-?')} — ${esc(c.displayName)} (${esc(c.email)})</option>`
+        )
+        .join('');
+  }
+  const whSelect = document.getElementById('pk-warehouse');
+  if (whSelect) {
+    if (allWarehouses.length === 0) {
+      whSelect.innerHTML = '<option value="">Configure a warehouse first</option>';
+    } else {
+      whSelect.innerHTML = allWarehouses
+        .map((w) => `<option value="${esc(w.warehouseId)}">${esc(w.name)} (${esc(w.code)})</option>`)
+        .join('');
+    }
+  }
+}
+
+document.getElementById('pk-customer-select')?.addEventListener('change', (e) => {
+  const uid = e.target.value;
+  const found = allCustomers.find((c) => c.uid === uid);
+  if (!found) return;
+  document.getElementById('pk-cust-code').value = found.customerCode || '';
+  document.getElementById('pk-cust-name').value = found.displayName || '';
+  document.getElementById('pk-cust-email').value = found.email || '';
+  document.getElementById('pk-cust-uid').value = found.uid || '';
+});
+
+document.getElementById('pk-cust-code')?.addEventListener('input', (e) => {
+  const typed = e.target.value.trim().toUpperCase();
+  const found = allCustomers.find((c) => (c.customerCode || '').toUpperCase() === typed);
+  if (found) {
+    document.getElementById('pk-cust-name').value = found.displayName || '';
+    document.getElementById('pk-cust-email').value = found.email || '';
+    document.getElementById('pk-cust-uid').value = found.uid || '';
+    const sel = document.getElementById('pk-customer-select');
+    if (sel) sel.value = found.uid;
+  }
+});
+
+document.getElementById('pk-status')?.addEventListener('change', (e) => {
+  const st = e.target.value;
+  if (PACKAGE_STATUS_PROGRESS && st in PACKAGE_STATUS_PROGRESS) {
+    document.getElementById('pk-progress').value = String(PACKAGE_STATUS_PROGRESS[st]);
+  }
+  if (st === 'Arrived in Ghana') {
+    document.getElementById('pk-location').value = 'Accra / Tema Hub, Ghana';
+  }
+});
+
+function openPackageModal(p, isNew) {
+  if (allWarehouses.length === 0) {
+    showMsg(adminMsg, 'Please add at least one warehouse location in the "Warehouses" tab first.', 'err');
+    return;
+  }
+  editingPackageIsNew = isNew;
+  deletePkgArmed = false;
+  populatePackageModalSelects();
+
+  document.getElementById('pkg-modal-title').textContent = isNew
+    ? 'Receive / Register Incoming Package'
+    : `Update Package ${p.packageCode}`;
+
+  const codeInput = document.getElementById('pk-code');
+  codeInput.value = p.packageCode || `PKG-${Math.floor(100000 + Math.random() * 900000)}`;
+  codeInput.disabled = !isNew;
+
+  const firstWh = allWarehouses[0];
+  document.getElementById('pk-customer-select').value = p.customerUid || '';
+  document.getElementById('pk-cust-code').value = p.customerCode || '';
+  document.getElementById('pk-cust-name').value = p.customerName || '';
+  document.getElementById('pk-cust-email').value = p.customerEmail || '';
+  document.getElementById('pk-cust-uid').value = p.customerUid || '';
+  document.getElementById('pk-warehouse').value = p.warehouseId || firstWh?.warehouseId || '';
+  document.getElementById('pk-seller-tracking').value = p.sellerTrackingNumber || '';
+  const defaultStatus = p.status || 'Received at Warehouse';
+  document.getElementById('pk-status').value = defaultStatus;
+  document.getElementById('pk-progress').value = String(
+    p.progress ?? PACKAGE_STATUS_PROGRESS[defaultStatus] ?? 20
+  );
+  document.getElementById('pk-location').value =
+    p.currentLocation || firstWh?.name || 'SwiftMove Warehouse';
+  document.getElementById('pk-eta').value = p.eta || 'Pending dispatch schedule';
+  document.getElementById('pk-weight').value = String(p.weightKg ?? 0);
+  document.getElementById('pk-dimensions').value = p.dimensions || '';
+  document.getElementById('pk-description').value = p.description || '';
+  document.getElementById('pk-notes').value = p.notes || '';
+
+  editingPackagePhotos = Array.isArray(p.photos) ? [...p.photos] : [];
+  renderPackagePhotoPreview();
+
+  if (pkEventsListEl) pkEventsListEl.innerHTML = '';
+  const nowStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const events =
+    p.events && p.events.length > 0
+      ? p.events
+      : [{ title: defaultStatus, location: firstWh?.name || 'Warehouse', time: nowStr, state: 'current' }];
+  events.forEach(appendPackageEventRow);
+
+  if (deletePkgBtn) {
+    deletePkgBtn.hidden = isNew;
+    deletePkgBtn.textContent = 'Delete Package';
+  }
+  packageModal?.classList.add('open');
+}
+
+document.getElementById('new-package-btn')?.addEventListener('click', () => {
+  openPackageModal({}, true);
+});
+document.getElementById('add-pk-event-btn')?.addEventListener('click', () => {
+  appendPackageEventRow({ title: '', location: '', time: '', state: 'current' });
+});
+document.getElementById('close-pkg-modal')?.addEventListener('click', () => {
+  packageModal?.classList.remove('open');
+});
+packageModal?.addEventListener('click', (e) => {
+  if (e.target === packageModal) packageModal.classList.remove('open');
+});
+
+document.getElementById('package-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('save-pkg-btn');
+  if (btn) btn.disabled = true;
+  showMsg(adminMsg, '');
+  try {
+    const packageCode = document.getElementById('pk-code').value.trim().toUpperCase();
+    const whId = document.getElementById('pk-warehouse').value;
+    const wh = allWarehouses.find((w) => w.warehouseId === whId);
+    const res = await adminApiFetch('save-package', {
+      method: 'POST',
+      body: {
+        pkg: {
+          packageCode,
+          customerUid: document.getElementById('pk-cust-uid').value.trim(),
+          customerCode: document.getElementById('pk-cust-code').value.trim().toUpperCase(),
+          customerName: document.getElementById('pk-cust-name').value.trim(),
+          customerEmail: document.getElementById('pk-cust-email').value.trim(),
+          warehouseId: whId,
+          warehouseName: wh ? wh.name : '',
+          sellerTrackingNumber: document.getElementById('pk-seller-tracking').value.trim(),
+          status: document.getElementById('pk-status').value,
+          progress: Number(document.getElementById('pk-progress').value) || 0,
+          currentLocation: document.getElementById('pk-location').value.trim(),
+          eta: document.getElementById('pk-eta').value.trim(),
+          weightKg: Number(document.getElementById('pk-weight').value) || 0,
+          dimensions: document.getElementById('pk-dimensions').value.trim(),
+          description: document.getElementById('pk-description').value.trim(),
+          notes: document.getElementById('pk-notes').value.trim(),
+          photos: editingPackagePhotos,
+          events: collectPackageEvents(),
+        },
+      },
+    });
+    packageModal?.classList.remove('open');
+    showMsg(
+      adminMsg,
+      `Package ${packageCode} saved & synced to live tracking${res.notified ? ' (customer notified).' : '.'}`,
+      'ok'
+    );
+    await loadAdminWorkspace();
+  } catch (err) {
+    showMsg(adminMsg, err?.message || 'Failed to save package.', 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+deletePkgBtn?.addEventListener('click', async () => {
+  const packageCode = document.getElementById('pk-code').value.trim().toUpperCase();
+  if (!packageCode) return;
+  if (!deletePkgArmed) {
+    deletePkgArmed = true;
+    deletePkgBtn.textContent = 'Confirm Delete';
+    return;
+  }
+  deletePkgBtn.disabled = true;
+  try {
+    await adminApiFetch('delete-package', {
+      method: 'POST',
+      body: { packageCode },
+    });
+    packageModal?.classList.remove('open');
+    showMsg(adminMsg, `Package ${packageCode} deleted.`, 'ok');
+    await loadAdminWorkspace();
+  } catch (err) {
+    showMsg(adminMsg, err?.message || 'Failed to delete package.', 'err');
+  } finally {
+    deletePkgBtn.disabled = false;
+    deletePkgArmed = false;
   }
 });
 
@@ -433,10 +1015,14 @@ document.getElementById('quote-form')?.addEventListener('submit', async (e) => {
   if (btn) btn.disabled = true;
   showMsg(adminMsg, '');
   try {
-    await adminUpdateQuote(editingQuoteId, {
-      status: document.getElementById('qm-status').value,
-      quotedAmount: document.getElementById('qm-amount').value,
-      adminNotes: document.getElementById('qm-notes').value,
+    await adminApiFetch('update-quote', {
+      method: 'POST',
+      body: {
+        referenceId: editingQuoteId,
+        status: document.getElementById('qm-status').value,
+        quotedAmount: document.getElementById('qm-amount').value,
+        adminNotes: document.getElementById('qm-notes').value,
+      },
     });
     quoteModal?.classList.remove('open');
     showMsg(adminMsg, `Quote ${editingQuoteId} updated.`, 'ok');
@@ -455,16 +1041,19 @@ document.getElementById('cms-form')?.addEventListener('submit', async (e) => {
   if (btn) btn.disabled = true;
   showMsg(adminMsg, '');
   try {
-    await adminSaveSiteContent({
-      heroHeadlinePrefix: document.getElementById('cms-prefix').value,
-      heroHeadlineAccent: document.getElementById('cms-accent').value,
-      heroSubtitle: document.getElementById('cms-subtitle').value,
-      announcementActive: document.getElementById('cms-announce-active').checked,
-      announcementText: document.getElementById('cms-announce-text').value,
-      statShipments: document.getElementById('cms-stat-shipments').value,
-      statCountries: document.getElementById('cms-stat-countries').value,
-      statOnTime: document.getElementById('cms-stat-ontime').value,
-      statSupport: document.getElementById('cms-stat-support').value,
+    await adminApiFetch('save-site-content', {
+      method: 'POST',
+      body: {
+        heroHeadlinePrefix: document.getElementById('cms-prefix').value,
+        heroHeadlineAccent: document.getElementById('cms-accent').value,
+        heroSubtitle: document.getElementById('cms-subtitle').value,
+        announcementActive: document.getElementById('cms-announce-active').checked,
+        announcementText: document.getElementById('cms-announce-text').value,
+        statShipments: document.getElementById('cms-stat-shipments').value,
+        statCountries: document.getElementById('cms-stat-countries').value,
+        statOnTime: document.getElementById('cms-stat-ontime').value,
+        statSupport: document.getElementById('cms-stat-support').value,
+      },
     });
     showMsg(adminMsg, 'Homepage content saved and published.', 'ok');
   } catch (err) {
@@ -477,28 +1066,29 @@ document.getElementById('cms-form')?.addEventListener('submit', async (e) => {
 // Filters
 document.getElementById('adm-ship-search')?.addEventListener('input', renderShipments);
 document.getElementById('adm-ship-filter')?.addEventListener('change', renderShipments);
+document.getElementById('adm-pkg-search')?.addEventListener('input', renderPackages);
+document.getElementById('adm-pkg-filter')?.addEventListener('change', renderPackages);
+document.getElementById('adm-pkg-wh-filter')?.addEventListener('change', renderPackages);
 document.getElementById('adm-quote-filter')?.addEventListener('change', renderQuotes);
 document.getElementById('adm-cust-search')?.addEventListener('input', renderCustomers);
 
 async function loadAdminWorkspace() {
   try {
-    const [shipments, quotes, customers, content] = await Promise.all([
-      adminListAllShipments(),
-      adminListAllQuotes(),
-      adminListAllCustomers(),
-      loadSiteContent(),
-    ]);
+    const data = await adminApiFetch('overview');
 
-    allShipments = shipments;
-    allQuotes = quotes;
-    allCustomers = customers;
+    allShipments = data.shipments || [];
+    allQuotes = data.quotes || [];
+    allCustomers = data.customers || [];
+    allWarehouses = data.warehouses || [];
+    allPackages = data.packages || [];
+    const content = data.siteContent || null;
 
-    const pendingQuotes = quotes.filter((q) => q.status === 'New' || q.status === 'Reviewed').length;
-    const delivered = shipments.filter((s) => s.status === 'Delivered').length;
+    const pendingQuotes = allQuotes.filter((q) => q.status === 'New' || q.status === 'Reviewed').length;
+    const delivered = allShipments.filter((s) => s.status === 'Delivered').length;
 
-    document.getElementById('adm-kpi-shipments').textContent = String(shipments.length);
+    document.getElementById('adm-kpi-shipments').textContent = String(allShipments.length);
     document.getElementById('adm-kpi-quotes').textContent = String(pendingQuotes);
-    document.getElementById('adm-kpi-customers').textContent = String(customers.length);
+    document.getElementById('adm-kpi-customers').textContent = String(allCustomers.length);
     document.getElementById('adm-kpi-delivered').textContent = String(delivered);
 
     if (content) {
@@ -514,6 +1104,8 @@ async function loadAdminWorkspace() {
     }
 
     renderShipments();
+    renderWarehouses();
+    renderPackages();
     renderQuotes();
     renderCustomers();
   } catch (err) {
@@ -526,23 +1118,24 @@ subscribeAuth(async (user) => {
   if (loadingBox) loadingBox.hidden = true;
 
   if (!user) {
+    allShipments = [];
+    allQuotes = [];
+    allCustomers = [];
+    allWarehouses = [];
+    allPackages = [];
     if (authView) authView.hidden = false;
     if (deniedView) deniedView.hidden = true;
     if (adminView) adminView.hidden = true;
     return;
   }
 
-  const isAdmin = await checkIsAdmin(user);
-  if (!isAdmin) {
-    if (authView) authView.hidden = true;
-    if (deniedView) deniedView.hidden = false;
-    if (adminView) adminView.hidden = true;
-    const detail = document.getElementById('denied-detail');
-    if (detail) {
-      detail.textContent = user.emailVerified
-        ? `Signed in as ${user.email}, which does not hold verified administrator permissions.`
-        : `Signed in as ${user.email}, but your email address must be verified before administrator access can be granted.`;
-    }
+  const [clientIsAdmin, serverIsAdmin] = await Promise.all([
+    checkIsAdmin(user),
+    verifyAdminViaApi(),
+  ]);
+
+  if (!clientIsAdmin || !serverIsAdmin) {
+    redirectUnauthorized();
     return;
   }
 

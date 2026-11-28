@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import quoteHandler from './api/quote.js';
 import trackHandler from './api/track.js';
 import healthHandler from './api/health.js';
+import adminHandler from './api/admin.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,13 +14,33 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.disable('x-powered-by');
-app.use(express.json({ limit: '32kb' }));
+app.use(express.json({ limit: '1mb' }));
 
 app.post('/api/quote', quoteHandler);
 app.get('/api/track', trackHandler);
 app.get('/api/health', healthHandler);
+app.all('/api/admin', adminHandler);
 
-app.use(express.static(publicDir, { extensions: ['html'] }));
+app.use((req, res, next) => {
+  if (req.path.length > 1 && req.path.endsWith('/') && !req.path.startsWith('/api/')) {
+    const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    return res.redirect(301, req.path.slice(0, -1) + query);
+  }
+  return next();
+});
+
+app.use(
+  express.static(publicDir, {
+    extensions: ['html'],
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith('.html') || filePath.endsWith('.css') || filePath.endsWith('.js')) {
+        res.setHeader('Cache-Control', 'no-cache');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+      }
+    },
+  })
+);
 
 app.use((req, res) => {
   if (req.path.startsWith('/api/')) {

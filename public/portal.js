@@ -5,13 +5,23 @@ import {
   registerWithEmail,
   logoutUser,
   checkIsAdmin,
+  verifyAdminViaApi,
   ensureCustomerProfile,
   updateCustomerProfile,
   listCustomerShipments,
   requestCustomerShipment,
   listCustomerQuotes,
+  listActiveWarehouses,
+  listCustomerPackages,
+  preAlertCustomerPackage,
+  listCustomerNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
+  generateCustomerCode,
   formatTimestamp,
-} from '/firebase-client.js';
+} from '/firebase-client.js?v=20261128';
+
+const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -39,12 +49,27 @@ const shipSearchInput = document.getElementById('ship-search');
 const shipStatusFilter = document.getElementById('ship-status-filter');
 
 const reqModal = document.getElementById('req-modal');
+const prealertModal = document.getElementById('prealert-modal');
 const detailModal = document.getElementById('detail-modal');
 const detailModalBody = document.getElementById('detail-modal-body');
 
+const customerCodeEl = document.getElementById('portal-customer-code');
+const copyCustIdBtn = document.getElementById('copy-cust-id-btn');
+const warehouseGridEl = document.getElementById('warehouse-cards-grid');
+const packagesBody = document.getElementById('portal-packages-body');
+const pkgSearchInput = document.getElementById('pkg-search');
+const pkgStatusFilter = document.getElementById('pkg-status-filter');
+const notifBox = document.getElementById('portal-notif-box');
+const notifListEl = document.getElementById('portal-notif-list');
+const notifUnreadCountEl = document.getElementById('notif-unread-count');
+
 let activeUser = null;
+let activeProfile = null;
 let cachedShipments = [];
 let cachedQuotes = [];
+let cachedWarehouses = [];
+let cachedPackages = [];
+let cachedNotifications = [];
 
 function showMessage(el, text, kind = 'ok') {
   if (!el) return;
@@ -79,10 +104,43 @@ function friendlyAuthError(err) {
 
 function statusClass(status) {
   const s = String(status || '').toLowerCase();
-  if (s === 'delivered' || s === 'approved' || s === 'quoted') return 'ok';
+  if (s === 'delivered' || s === 'approved' || s === 'quoted' || s === 'ready for delivery') return 'ok';
   if (s === 'on hold' || s === 'archived') return 'err';
-  if (s === 'customs clearance' || s === 'requested' || s === 'new') return 'warn';
+  if (s === 'customs clearance' || s === 'requested' || s === 'new' || s === 'expected at warehouse') return 'warn';
   return 'info';
+}
+
+async function copyTextWithFeedback(text, btn, originalLabel) {
+  if (!text) return;
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    }
+  } catch {
+    copied = false;
+  }
+  if (!copied) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    ta.remove();
+  }
+  if (btn) {
+    btn.textContent = copied ? 'Copied!' : 'Copy failed';
+    setTimeout(() => {
+      btn.textContent = originalLabel;
+    }, 1800);
+  }
 }
 
 // Auth tab switching
@@ -164,11 +222,16 @@ document.querySelectorAll('[data-portal-tab]').forEach((btn) => {
     const target = btn.getAttribute('data-portal-tab');
     document.querySelectorAll('[data-portal-tab]').forEach((b) => b.classList.remove('on'));
     btn.classList.add('on');
-    ['shipments', 'quotes', 'profile'].forEach((id) => {
+    ['shipments', 'warehouse', 'packages', 'quotes', 'profile'].forEach((id) => {
       const panel = document.getElementById(`tab-${id}`);
       if (panel) panel.hidden = id !== target;
     });
   });
+});
+
+copyCustIdBtn?.addEventListener('click', () => {
+  const code = activeProfile?.customerCode || (activeUser ? generateCustomerCode(activeUser.uid) : '');
+  copyTextWithFeedback(code, copyCustIdBtn, 'Copy ID');
 });
 
 function renderShipmentsTable() {
@@ -239,8 +302,253 @@ function renderQuotesTable() {
     .join('');
 }
 
+function formatWarehouseAddressBlock(wh, customerName, customerCode) {
+  const lines = [
+    `Recipient: ${customerName} (${customerCode})`,
+    `Warehouse: ${wh.name} (${wh.code})`,
+    `Address: ${wh.streetAddress}`,
+    `Customer ID / Marking: ${customerCode}`,
+    `City / Country: ${wh.city}, ${wh.country}`,
+    `Postal Code: ${wh.postalCode}`,
+    `Telephone: ${wh.phone}`,
+  ];
+  if (wh.contactName) lines.push(`Warehouse Contact: ${wh.contactName}`);
+  return lines.join('\n');
+}
+
+function renderWarehouseCards() {
+  if (!warehouseGridEl) return;
+  const customerName = activeProfile?.displayName || activeUser?.displayName || 'Customer';
+  const customerCode = activeProfile?.customerCode || (activeUser ? generateCustomerCode(activeUser.uid) : '');
+
+  const selectEl = document.getElementById('pa-warehouse');
+  if (selectEl) {
+    if (cachedWarehouses.length === 0) {
+      selectEl.innerHTML = '<option value="">No active warehouses configured</option>';
+    } else {
+      selectEl.innerHTML = cachedWarehouses
+        .map((w) => `<option value="${esc(w.warehouseId)}">${esc(w.name)} — ${esc(w.city)}, ${esc(w.country)}</option>`)
+        .join('');
+    }
+  }
+
+  if (cachedWarehouses.length === 0) {
+    warehouseGridEl.innerHTML =
+      '<div class="card"><h4 style="margin:0 0 6px">No Warehouse Locations Configured Yet</h4><p style="margin:0;color:var(--muted)">SwiftMove administrators have not published active warehouse receiving addresses yet. Please check back shortly or contact our operations desk.</p></div>';
+    return;
+  }
+
+  warehouseGridEl.innerHTML = cachedWarehouses
+    .map((wh) => {
+      const block = formatWarehouseAddressBlock(wh, customerName, customerCode);
+      return `
+      <div class="card wh-card">
+        <div class="dash-head" style="align-items:flex-start">
+          <div>
+            <h4 style="margin:0 0 4px">${esc(wh.name)}</h4>
+            <p style="margin:0;color:var(--muted);font-size:13.5px">${esc(wh.city)}, ${esc(wh.country)}</p>
+          </div>
+          <span class="id-pill">${esc(wh.code)}</span>
+        </div>
+        <div class="wh-address-box">
+          <div><strong>Recipient:</strong> ${esc(customerName)} (${esc(customerCode)})</div>
+          <div><strong>Address:</strong> ${esc(wh.streetAddress)}</div>
+          <div><strong>Customer ID Marking:</strong> ${esc(customerCode)}</div>
+          <div><strong>City / Country:</strong> ${esc(wh.city)}, ${esc(wh.country)}</div>
+          <div><strong>Postal Code:</strong> ${esc(wh.postalCode)}</div>
+          <div><strong>Telephone:</strong> ${esc(wh.phone)}</div>
+          ${wh.contactName ? `<div><strong>Warehouse Contact:</strong> ${esc(wh.contactName)}</div>` : ''}
+        </div>
+        ${wh.instructions ? `<p class="fine" style="margin:0"><strong>Receiving Note:</strong> ${esc(wh.instructions)}</p>` : ''}
+        <div class="actions">
+          <button type="button" class="btn sm" data-copy-wh="${esc(wh.warehouseId)}">Copy Address</button>
+          <button type="button" class="btn sm outline" data-expect-wh="${esc(wh.warehouseId)}">Expect Package Here</button>
+        </div>
+        <textarea hidden data-wh-text="${esc(wh.warehouseId)}">${esc(block)}</textarea>
+      </div>`;
+    })
+    .join('');
+
+  warehouseGridEl.querySelectorAll('[data-copy-wh]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-copy-wh');
+      const ta = warehouseGridEl.querySelector(`[data-wh-text="${CSS.escape(id)}"]`);
+      if (ta) copyTextWithFeedback(ta.value, btn, 'Copy Address');
+    });
+  });
+
+  warehouseGridEl.querySelectorAll('[data-expect-wh]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openPrealertModal(btn.getAttribute('data-expect-wh'));
+    });
+  });
+}
+
+function renderPackagesTable() {
+  if (!packagesBody) return;
+  const term = (pkgSearchInput?.value || '').trim().toLowerCase();
+  const statusVal = pkgStatusFilter?.value || '';
+
+  const filtered = cachedPackages.filter((p) => {
+    if (statusVal && p.status !== statusVal) return false;
+    if (!term) return true;
+    const hay = `${p.packageCode} ${p.sellerTrackingNumber} ${p.warehouseName} ${p.description} ${p.currentLocation}`.toLowerCase();
+    return hay.includes(term);
+  });
+
+  if (filtered.length === 0) {
+    packagesBody.innerHTML =
+      '<tr><td colspan="8" style="text-align:center;color:var(--muted)">No packages found. Use "+ Register Expected Package" before shipping items to your SwiftMove warehouse.</td></tr>';
+    return;
+  }
+
+  packagesBody.innerHTML = filtered
+    .map((p) => {
+      const dimWeight = [p.weightKg > 0 ? `${p.weightKg} kg` : 'Pending', p.dimensions || '']
+        .filter(Boolean)
+        .join(' · ');
+      const photoCount = Array.isArray(p.photos) ? p.photos.length : 0;
+      return `
+      <tr>
+        <td><strong>${esc(p.packageCode)}</strong></td>
+        <td>${esc(p.sellerTrackingNumber)}</td>
+        <td>${esc(p.warehouseName)}</td>
+        <td>${esc(p.description)}</td>
+        <td>${esc(dimWeight)}</td>
+        <td><span class="status-text ${statusClass(p.status)}">${esc(p.status)}</span> (${esc(p.progress)}%)</td>
+        <td>${photoCount > 0 ? `${photoCount} photo${photoCount > 1 ? 's' : ''}` : '—'}</td>
+        <td><button type="button" class="btn sm outline" data-view-pkg="${esc(p.packageCode)}">Details</button></td>
+      </tr>`;
+    })
+    .join('');
+
+  packagesBody.querySelectorAll('[data-view-pkg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const code = btn.getAttribute('data-view-pkg');
+      const pkg = cachedPackages.find((p) => p.packageCode === code);
+      if (pkg) openPackageModal(pkg);
+    });
+  });
+}
+
+function renderNotifications() {
+  if (!notifBox || !notifListEl) return;
+  const unread = cachedNotifications.filter((n) => !n.read);
+  if (notifUnreadCountEl) notifUnreadCountEl.textContent = String(unread.length);
+
+  if (unread.length === 0 && cachedNotifications.length === 0) {
+    notifBox.hidden = true;
+    return;
+  }
+
+  const visible = unread.length > 0 ? unread.slice(0, 6) : [];
+  if (visible.length === 0) {
+    notifBox.hidden = true;
+    return;
+  }
+
+  notifBox.hidden = false;
+  notifListEl.innerHTML = visible
+    .map(
+      (n) => `
+      <div class="notif-item ${n.read ? '' : 'unread'}">
+        <div>
+          <strong style="color:var(--navy)">${esc(n.title)}</strong>
+          <div style="color:var(--muted);margin-top:2px">${esc(n.message)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px">${esc(formatTimestamp(n.createdAt))}</div>
+        </div>
+        <div class="actions" style="flex-shrink:0">
+          <button type="button" class="btn sm outline" data-open-notif-pkg="${esc(n.packageCode)}" data-notif-id="${esc(n.notificationId)}">View</button>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  notifListEl.querySelectorAll('[data-open-notif-pkg]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pkgCode = btn.getAttribute('data-open-notif-pkg');
+      const notifId = btn.getAttribute('data-notif-id');
+      if (notifId) {
+        try {
+          await markNotificationRead(notifId);
+          cachedNotifications = cachedNotifications.map((n) =>
+            n.notificationId === notifId ? { ...n, read: true } : n
+          );
+          renderNotifications();
+        } catch {
+          // Non-blocking
+        }
+      }
+      const pkg = cachedPackages.find((p) => p.packageCode === pkgCode);
+      if (pkg) {
+        openPackageModal(pkg);
+      } else {
+        window.location.href = `/tracking?ref=${encodeURIComponent(pkgCode || '')}`;
+      }
+    });
+  });
+}
+
+document.getElementById('mark-all-notifs-btn')?.addEventListener('click', async () => {
+  const unreadIds = cachedNotifications.filter((n) => !n.read).map((n) => n.notificationId);
+  if (!unreadIds.length) return;
+  try {
+    await markAllNotificationsRead(unreadIds);
+    cachedNotifications = cachedNotifications.map((n) => ({ ...n, read: true }));
+    renderNotifications();
+  } catch (err) {
+    showMessage(portalMsg, err?.message || 'Could not update notifications.', 'err');
+  }
+});
+
+function openPackageModal(p) {
+  if (!detailModal || !detailModalBody) return;
+  const titleEl = document.getElementById('detail-modal-title');
+  if (titleEl) titleEl.textContent = `Package ${p.packageCode}`;
+  const pct = Math.max(5, Math.min(100, Number(p.progress) || 0));
+  const eventsHtml = (p.events || [])
+    .map((ev) => {
+      const cls = ev.state === 'done' ? 'd' : ev.state === 'current' ? 'n' : '';
+      const meta = [ev.location, ev.time].filter(Boolean).join(' · ');
+      return `<li class="${cls}"><b>${esc(ev.title)}</b><span>${esc(meta)}</span></li>`;
+    })
+    .join('');
+
+  const validPhotos = (Array.isArray(p.photos) ? p.photos : []).filter((src) => SAFE_PHOTO_RE.test(String(src)));
+  const photosHtml =
+    validPhotos.length > 0
+      ? `<div style="margin:12px 0"><strong style="font-size:13.5px;color:var(--navy)">Warehouse Inspection Photos</strong><div class="photo-grid">${validPhotos
+          .map((src) => `<div class="photo-thumb"><img src="${src}" alt="Package inspection photo"></div>`)
+          .join('')}</div></div>`
+      : '';
+
+  detailModalBody.innerHTML = `
+    <div class="row" style="font-size:17px">
+      <span>${esc(p.warehouseName)}</span>
+      <span class="status-text ${statusClass(p.status)}">${esc(p.status)} (${pct}%)</span>
+    </div>
+    <div class="bar2"><i style="width:${pct}%"></i></div>
+    <div class="track-meta" style="margin-bottom:12px">
+      <span><strong>${esc(p.packageCode)}</strong> · Seller Ref: ${esc(p.sellerTrackingNumber)}</span>
+      <span>ETA: ${esc(p.eta)}</span>
+    </div>
+    <p class="fine" style="margin:0 0 6px"><strong>Current location:</strong> ${esc(p.currentLocation)}</p>
+    <p class="fine" style="margin:0 0 6px"><strong>Description:</strong> ${esc(p.description)}</p>
+    <p class="fine" style="margin:0 0 10px"><strong>Weight:</strong> ${p.weightKg > 0 ? `${esc(p.weightKg)} kg` : 'Pending weighing'}${p.dimensions ? ` · <strong>Dimensions:</strong> ${esc(p.dimensions)}` : ''}</p>
+    ${p.notes ? `<p class="fine" style="margin:0 0 10px"><strong>Notes:</strong> ${esc(p.notes)}</p>` : ''}
+    ${photosHtml}
+    <ul class="tl">${eventsHtml || '<li><b>Awaiting scan updates</b><span>Warehouse desk notified</span></li>'}</ul>
+    <div style="margin-top:18px;display:flex;justify-content:flex-end">
+      <a class="btn sm outline" href="/tracking?ref=${encodeURIComponent(p.packageCode)}">Open Public Tracking Page</a>
+    </div>
+  `;
+  detailModal.classList.add('open');
+}
+
 function openDetailModal(s) {
   if (!detailModal || !detailModalBody) return;
+  const titleEl = document.getElementById('detail-modal-title');
+  if (titleEl) titleEl.textContent = 'Shipment Details';
   const pct = Math.max(5, Math.min(100, Number(s.progress) || 0));
   const eventsHtml = (s.events || [])
     .map((ev) => {
@@ -277,9 +585,62 @@ detailModal?.addEventListener('click', (e) => {
   if (e.target === detailModal) detailModal.classList.remove('open');
 });
 
+function openPrealertModal(preselectedWarehouseId = '') {
+  if (cachedWarehouses.length === 0) {
+    showMessage(portalMsg, 'Warehouse locations must be configured by an administrator before registering expected packages.', 'err');
+    return;
+  }
+  const selectEl = document.getElementById('pa-warehouse');
+  if (selectEl && preselectedWarehouseId) {
+    selectEl.value = preselectedWarehouseId;
+  }
+  prealertModal?.classList.add('open');
+}
+
+document.getElementById('open-prealert-modal-btn')?.addEventListener('click', () => openPrealertModal());
+document.getElementById('wh-prealert-btn')?.addEventListener('click', () => openPrealertModal());
+document.getElementById('pkg-new-prealert-btn')?.addEventListener('click', () => openPrealertModal());
+document.getElementById('close-prealert-modal')?.addEventListener('click', () => {
+  prealertModal?.classList.remove('open');
+});
+prealertModal?.addEventListener('click', (e) => {
+  if (e.target === prealertModal) prealertModal.classList.remove('open');
+});
+
+document.getElementById('prealert-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('submit-prealert-btn');
+  if (btn) btn.disabled = true;
+  showMessage(portalMsg, '');
+  try {
+    const whId = document.getElementById('pa-warehouse').value;
+    const wh = cachedWarehouses.find((w) => w.warehouseId === whId);
+    if (!wh) throw new Error('Please choose an active warehouse.');
+    const created = await preAlertCustomerPackage({
+      warehouse: wh,
+      sellerTrackingNumber: document.getElementById('pa-seller-tracking').value,
+      description: document.getElementById('pa-description').value,
+      notes: document.getElementById('pa-notes').value,
+    });
+    prealertModal?.classList.remove('open');
+    e.target.reset();
+    showMessage(
+      portalMsg,
+      `Expected package ${created.packageCode} registered for ${wh.name}. We will notify you as soon as it arrives.`,
+      'ok'
+    );
+    await loadDashboardData();
+  } catch (err) {
+    showMessage(portalMsg, err?.message || 'Could not register expected package.', 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     reqModal?.classList.remove('open');
+    prealertModal?.classList.remove('open');
     detailModal?.classList.remove('open');
   }
 });
@@ -346,22 +707,36 @@ document.getElementById('profile-form')?.addEventListener('submit', async (e) =>
 
 shipSearchInput?.addEventListener('input', renderShipmentsTable);
 shipStatusFilter?.addEventListener('change', renderShipmentsTable);
+pkgSearchInput?.addEventListener('input', renderPackagesTable);
+pkgStatusFilter?.addEventListener('change', renderPackagesTable);
 document.getElementById('refresh-portal-btn')?.addEventListener('click', loadDashboardData);
+document.getElementById('pkg-refresh-btn')?.addEventListener('click', loadDashboardData);
 
 async function loadDashboardData() {
   if (!activeUser) return;
   try {
-    const [profile, shipments, quotes, isAdmin] = await Promise.all([
+    const [profile, shipments, quotes, warehouses, packages, notifications, isAdminClient] = await Promise.all([
       ensureCustomerProfile(activeUser),
       listCustomerShipments(activeUser.uid),
       listCustomerQuotes(activeUser.uid),
+      listActiveWarehouses().catch(() => []),
+      listCustomerPackages(activeUser.uid).catch(() => []),
+      listCustomerNotifications(activeUser.uid).catch(() => []),
       checkIsAdmin(activeUser),
     ]);
+    const isAdmin = isAdminClient ? await verifyAdminViaApi() : false;
 
+    activeProfile = profile;
     cachedShipments = shipments;
     cachedQuotes = quotes;
+    cachedWarehouses = warehouses;
+    cachedPackages = packages;
+    cachedNotifications = notifications;
 
     if (adminJumpBtn) adminJumpBtn.hidden = !isAdmin;
+
+    const code = profile?.customerCode || generateCustomerCode(activeUser.uid);
+    if (customerCodeEl) customerCodeEl.textContent = code;
 
     const displayName = profile?.displayName || activeUser.displayName || 'Customer';
     if (welcomeEl) welcomeEl.textContent = `Welcome, ${displayName}`;
@@ -385,6 +760,9 @@ async function loadDashboardData() {
     document.getElementById('kpi-quotes').textContent = String(quotes.length);
     document.getElementById('kpi-delivered').textContent = String(deliveredCount);
 
+    renderNotifications();
+    renderWarehouseCards();
+    renderPackagesTable();
     renderShipmentsTable();
     renderQuotesTable();
   } catch (err) {

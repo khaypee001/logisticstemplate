@@ -6,6 +6,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
         "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
         "company": { "type": "string", "maxLength": 120 },
@@ -27,6 +28,86 @@
         "grantedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Admin-configured international warehouse location for personal customer receiving addresses.",
+      "type": "object",
+      "properties": {
+        "warehouseId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "streetAddress": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "postalCode": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "phone": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "instructions": { "type": "string", "maxLength": 500 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["warehouseId", "name", "code", "country", "city", "streetAddress", "postalCode", "phone", "active", "createdAt", "updatedAt"]
+    },
+    "Package": {
+      "title": "Package",
+      "description": "Customer warehouse package pre-alert or received parcel managed by SwiftMove operations.",
+      "type": "object",
+      "properties": {
+        "packageCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "customerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "warehouseId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "warehouseName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "sellerTrackingNumber": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Expected at Warehouse",
+            "Received at Warehouse",
+            "Processing",
+            "Ready for Dispatch",
+            "Shipped from Warehouse",
+            "In Transit",
+            "Arrived in Ghana",
+            "Customs Clearance",
+            "Ready for Delivery",
+            "Delivered"
+          ]
+        },
+        "progress": { "type": "number" },
+        "currentLocation": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "eta": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "weightKg": { "type": "number" },
+        "dimensions": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "photos": { "type": "array", "description": "Up to 3 compressed package photo data URIs." },
+        "events": { "type": "array", "description": "Bounded milestone timeline (max 20 events)" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["packageCode", "customerUid", "customerCode", "customerName", "customerEmail", "warehouseId", "warehouseName", "sellerTrackingNumber", "description", "status", "progress", "currentLocation", "eta", "weightKg", "photos", "events", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Customer notification created when a warehouse package arrives or changes status.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "packageCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "status": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "customerUid", "packageCode", "title", "message", "status", "read", "createdAt", "updatedAt"]
     },
     "Shipment": {
       "title": "Shipment",
@@ -125,13 +206,25 @@
       "schema": { "$ref": "#/entities/Admin" },
       "description": "Authorized admin UID registry (read-only from client)."
     },
+    "/warehouses/{warehouseId}": {
+      "schema": { "$ref": "#/entities/Warehouse" },
+      "description": "Admin-configured warehouse locations displayed to signed-in customers."
+    },
+    "/packages/{packageId}": {
+      "schema": { "$ref": "#/entities/Package" },
+      "description": "Customer warehouse packages (pre-alerts and received parcels)."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Per-customer package arrival and status update notifications."
+    },
     "/shipments/{shipmentId}": {
       "schema": { "$ref": "#/entities/Shipment" },
       "description": "Authenticated shipment records linked to customerUid and managed by admins."
     },
     "/tracking/{trackingId}": {
       "schema": { "$ref": "#/entities/TrackingRecord" },
-      "description": "Public PII-free shipment tracking projection keyed by tracking number."
+      "description": "Public PII-free shipment & package tracking projection keyed by tracking number."
     },
     "/quotes/{quoteId}": {
       "schema": { "$ref": "#/entities/Quote" },

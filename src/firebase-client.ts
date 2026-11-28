@@ -13,6 +13,8 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
+  type Firestore,
   doc,
   getDoc,
   getDocFromServer,
@@ -27,6 +29,7 @@ import {
   limit,
   serverTimestamp,
   Timestamp,
+  writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -100,12 +103,95 @@ export interface TrackingPublicRecord {
 
 export interface CustomerProfile {
   uid: string;
+  customerCode?: string;
   displayName: string;
   email: string;
   company?: string;
   phone?: string;
   address?: string;
   country?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export const PACKAGE_STATUSES = [
+  'Expected at Warehouse',
+  'Received at Warehouse',
+  'Processing',
+  'Ready for Dispatch',
+  'Shipped from Warehouse',
+  'In Transit',
+  'Arrived in Ghana',
+  'Customs Clearance',
+  'Ready for Delivery',
+  'Delivered',
+] as const;
+
+export type PackageStatus = (typeof PACKAGE_STATUSES)[number];
+
+export const PACKAGE_STATUS_PROGRESS: Record<PackageStatus, number> = {
+  'Expected at Warehouse': 10,
+  'Received at Warehouse': 20,
+  'Processing': 30,
+  'Ready for Dispatch': 42,
+  'Shipped from Warehouse': 55,
+  'In Transit': 68,
+  'Arrived in Ghana': 80,
+  'Customs Clearance': 88,
+  'Ready for Delivery': 95,
+  'Delivered': 100,
+};
+
+export interface WarehouseRecord {
+  id?: string;
+  warehouseId: string;
+  name: string;
+  code: string;
+  country: string;
+  city: string;
+  streetAddress: string;
+  postalCode: string;
+  phone: string;
+  contactName?: string;
+  instructions?: string;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PackageRecord {
+  id?: string;
+  packageCode: string;
+  customerUid: string;
+  customerCode: string;
+  customerName: string;
+  customerEmail: string;
+  warehouseId: string;
+  warehouseName: string;
+  sellerTrackingNumber: string;
+  description: string;
+  status: PackageStatus;
+  progress: number;
+  currentLocation: string;
+  eta: string;
+  weightKg: number;
+  dimensions?: string;
+  notes?: string;
+  photos: string[];
+  events: TrackingEvent[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface NotificationRecord {
+  id?: string;
+  notificationId: string;
+  customerUid: string;
+  packageCode: string;
+  title: string;
+  message: string;
+  status: string;
+  read: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -145,7 +231,22 @@ export interface SiteContentRecord {
 }
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreDb(): Firestore {
+  const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
+  if (!isBrowser) {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalForceLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -174,6 +275,65 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
+}
+
+function isOfflineError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return msg.includes('offline') || msg.includes('unavailable') || msg.includes('network');
+}
+
+function decodeRestValue(v: unknown): unknown {
+  if (!v || typeof v !== 'object') return null;
+  const obj = v as Record<string, unknown>;
+  if ('stringValue' in obj) return obj.stringValue;
+  if ('integerValue' in obj) return Number(obj.integerValue);
+  if ('doubleValue' in obj) return Number(obj.doubleValue);
+  if ('booleanValue' in obj) return Boolean(obj.booleanValue);
+  if ('timestampValue' in obj) return obj.timestampValue;
+  if ('arrayValue' in obj && obj.arrayValue && typeof obj.arrayValue === 'object') {
+    const arr = (obj.arrayValue as { values?: unknown[] }).values || [];
+    return arr.map(decodeRestValue);
+  }
+  if ('mapValue' in obj && obj.mapValue && typeof obj.mapValue === 'object') {
+    const out: Record<string, unknown> = {};
+    const fields = (obj.mapValue as { fields?: Record<string, unknown> }).fields || {};
+    for (const k of Object.keys(fields)) {
+      out[k] = decodeRestValue(fields[k]);
+    }
+    return out;
+  }
+  return null;
+}
+
+async function fetchPublicDocViaRest<T>(docPath: string): Promise<{ found: boolean; forbidden: boolean; data: T | null }> {
+  if (!firebaseConfig.projectId || !firebaseConfig.apiKey) {
+    return { found: false, forbidden: false, data: null };
+  }
+  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    firebaseConfig.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents/${docPath}?key=${encodeURIComponent(
+    firebaseConfig.apiKey
+  )}`;
+  const resp = await fetch(url);
+  if (resp.status === 404) {
+    return { found: false, forbidden: false, data: null };
+  }
+  if (resp.status === 403 || resp.status === 401) {
+    return { found: false, forbidden: true, data: null };
+  }
+  if (!resp.ok) {
+    throw new Error(`Firestore REST error: ${resp.status}`);
+  }
+  const raw = (await resp.json()) as { fields?: Record<string, unknown> };
+  if (!raw?.fields) {
+    return { found: false, forbidden: false, data: null };
+  }
+  const decoded: Record<string, unknown> = {};
+  for (const k of Object.keys(raw.fields)) {
+    decoded[k] = decodeRestValue(raw.fields[k]);
+  }
+  return { found: true, forbidden: false, data: decoded as T };
 }
 
 async function testConnection(): Promise<void> {
@@ -230,9 +390,30 @@ export async function logoutUser(): Promise<void> {
   await signOut(auth);
 }
 
+export async function getFreshIdToken(forceRefresh = false): Promise<string | null> {
+  if (!auth.currentUser) return null;
+  return auth.currentUser.getIdToken(forceRefresh);
+}
+
+export async function verifyAdminViaApi(): Promise<boolean> {
+  const token = await getFreshIdToken(false);
+  if (!token) return false;
+  try {
+    const resp = await fetch('/api/admin?action=verify', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    });
+    if (!resp.ok) return false;
+    const data = (await resp.json()) as { ok?: boolean; authorized?: boolean };
+    return Boolean(data?.ok && data?.authorized);
+  } catch {
+    return false;
+  }
+}
+
 export async function checkIsAdmin(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
-  if (user.email === 'petarh225@gmail.com') return true;
+  if ((user.email || '').toLowerCase() === 'petarh225@gmail.com') return true;
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));
     return snap.exists();
@@ -241,19 +422,47 @@ export async function checkIsAdmin(user: User | null): Promise<boolean> {
   }
 }
 
+export function generateCustomerCode(uid: string): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let h1 = 2166136261;
+  let h2 = 3735928559;
+  for (let i = 0; i < uid.length; i++) {
+    const ch = uid.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 16777619);
+    h2 = Math.imul(h2 ^ (ch + i * 17), 2246822519);
+  }
+  let code = '';
+  let state = (h1 >>> 0) ^ (h2 >>> 0);
+  for (let i = 0; i < 6; i++) {
+    code += alphabet[state % alphabet.length];
+    state = Math.imul(state ^ (h1 >>> (i * 3)), 2654435761) >>> 0;
+  }
+  return `SM-${code}`;
+}
+
 export async function ensureCustomerProfile(
   user: User,
   overrides?: { displayName?: string; company?: string; phone?: string }
 ): Promise<CustomerProfile> {
   const path = `customers/${user.uid}`;
   const ref = doc(db, 'customers', user.uid);
+  const generatedCode = generateCustomerCode(user.uid);
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      return snap.data() as CustomerProfile;
+      const data = snap.data() as CustomerProfile;
+      if (!data.customerCode) {
+        await updateDoc(ref, {
+          customerCode: generatedCode,
+          updatedAt: serverTimestamp(),
+        });
+        return { ...data, customerCode: generatedCode };
+      }
+      return data;
     }
     const payload: CustomerProfile = {
       uid: user.uid,
+      customerCode: generatedCode,
       displayName: (overrides?.displayName || user.displayName || user.email?.split('@')[0] || 'Customer').slice(0, 120),
       email: (user.email || 'unknown@swiftmovelogistics.com').slice(0, 160),
       company: (overrides?.company || '').slice(0, 120),
@@ -308,6 +517,16 @@ export async function lookupPublicTracking(rawRef: string): Promise<TrackingPubl
     if (!snap.exists()) return null;
     return snap.data() as TrackingPublicRecord;
   } catch (error) {
+    if (isOfflineError(error)) {
+      try {
+        const restRes = await fetchPublicDocViaRest<TrackingPublicRecord>(path);
+        if (!restRes.forbidden) {
+          return restRes.found ? restRes.data : null;
+        }
+      } catch {
+        // Fall through to structured error handler below
+      }
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
@@ -437,12 +656,164 @@ export async function submitQuoteToFirestore(input: {
   }
 }
 
+export async function listActiveWarehouses(): Promise<WarehouseRecord[]> {
+  const path = 'warehouses';
+  try {
+    const q = query(collection(db, 'warehouses'), where('active', '==', true), limit(50));
+    const snaps = await getDocs(q);
+    return snaps.docs
+      .map((d) => ({ id: d.id, ...(d.data() as WarehouseRecord) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listCustomerPackages(uid: string): Promise<PackageRecord[]> {
+  const path = 'packages';
+  try {
+    const q = query(collection(db, 'packages'), where('customerUid', '==', uid), limit(150));
+    const snaps = await getDocs(q);
+    return snaps.docs
+      .map((d) => ({ id: d.id, ...(d.data() as PackageRecord) }))
+      .sort((a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function preAlertCustomerPackage(input: {
+  warehouse: WarehouseRecord;
+  sellerTrackingNumber: string;
+  description: string;
+  notes?: string;
+}): Promise<PackageRecord> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Please sign in first.');
+  const profile = await ensureCustomerProfile(user);
+  const customerCode = profile.customerCode || generateCustomerCode(user.uid);
+  const packageCode = `PKG-${Math.floor(100000 + Math.random() * 900000)}`;
+  const path = `packages/${packageCode}`;
+  const nowStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const sellerRef = input.sellerTrackingNumber.trim().slice(0, 80);
+  const warehouseLabel = input.warehouse.name.trim().slice(0, 120);
+  const warehouseCity = `${input.warehouse.city}, ${input.warehouse.country}`.slice(0, 120);
+
+  const initialEvents: TrackingEvent[] = [
+    {
+      title: 'Expected package registered by customer',
+      location: warehouseLabel,
+      time: nowStr,
+      state: 'current',
+    },
+  ];
+
+  const pkgRecord: PackageRecord = {
+    packageCode,
+    customerUid: user.uid,
+    customerCode,
+    customerName: (profile.displayName || user.displayName || user.email?.split('@')[0] || 'Customer').slice(0, 120),
+    customerEmail: (user.email || profile.email || 'unknown@swiftmovelogistics.com').slice(0, 160),
+    warehouseId: input.warehouse.warehouseId,
+    warehouseName: warehouseLabel,
+    sellerTrackingNumber: sellerRef,
+    description: input.description.trim().slice(0, 500),
+    status: 'Expected at Warehouse',
+    progress: 10,
+    currentLocation: `Awaiting arrival at ${warehouseLabel}`.slice(0, 120),
+    eta: 'Awaiting warehouse receipt',
+    weightKg: 0,
+    dimensions: '',
+    notes: (input.notes || '').trim().slice(0, 500),
+    photos: [],
+    events: initialEvents,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const trackingProjection: TrackingPublicRecord = {
+    trackingNumber: packageCode,
+    mode: `Warehouse Package (${warehouseLabel})`.slice(0, 60),
+    origin: warehouseCity,
+    destination: 'Ghana (Customer Delivery)',
+    currentLocation: pkgRecord.currentLocation,
+    status: 'Expected at Warehouse',
+    progress: 10,
+    eta: pkgRecord.eta,
+    carrierRef: `Seller Ref: ${sellerRef}`.slice(0, 120),
+    events: initialEvents,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'packages', packageCode), pkgRecord);
+    batch.set(doc(db, 'tracking', packageCode), trackingProjection);
+    await batch.commit();
+    return { id: packageCode, ...pkgRecord };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function listCustomerNotifications(uid: string): Promise<NotificationRecord[]> {
+  const path = 'notifications';
+  try {
+    const q = query(collection(db, 'notifications'), where('customerUid', '==', uid), limit(100));
+    const snaps = await getDocs(q);
+    return snaps.docs
+      .map((d) => ({ id: d.id, ...(d.data() as NotificationRecord) }))
+      .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function markNotificationRead(notificationId: string): Promise<void> {
+  const path = `notifications/${notificationId}`;
+  try {
+    await updateDoc(doc(db, 'notifications', notificationId), {
+      read: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function markAllNotificationsRead(notificationIds: string[]): Promise<void> {
+  if (!notificationIds.length) return;
+  const path = 'notifications';
+  try {
+    const batch = writeBatch(db);
+    notificationIds.slice(0, 50).forEach((id) => {
+      batch.update(doc(db, 'notifications', id), {
+        read: true,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function loadSiteContent(): Promise<SiteContentRecord | null> {
   const path = 'siteContent/homepage';
   try {
     const snap = await getDoc(doc(db, 'siteContent', 'homepage'));
     return snap.exists() ? (snap.data() as SiteContentRecord) : null;
   } catch (error) {
+    if (isOfflineError(error)) {
+      try {
+        const restRes = await fetchPublicDocViaRest<SiteContentRecord>(path);
+        if (!restRes.forbidden) {
+          return restRes.found ? restRes.data : null;
+        }
+      } catch {
+        // Fall through to structured error handler below
+      }
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }

@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
   "outputDirectory": "public",
   "buildCommand": "npm run build",
   "cleanUrls": true,
@@ -14,7 +15,19 @@
       ]
     },
     {
-      "source": "/(styles\\.css|app\\.js|favicon\\.svg|og-image\\.jpg|images/.*)",
+      "source": "/(styles\\.css|app\\.js|portal\\.js|admin\\.js|firebase-client\\.js)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    },
+    {
+      "source": "/(favicon\\.svg|og-image\\.jpg|images/.*)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=86400, stale-while-revalidate=604800" }
       ]

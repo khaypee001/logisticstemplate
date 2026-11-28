@@ -36,4 +36,14 @@ Open `http://localhost:3000`.
 Before handing over to the final domain, update:
 - **Contact info & WhatsApp link** in `public/*.html` (`quotes@swiftmovelogistics.com`, `+1 (555) 010-0199`, `https://wa.me/15550100199`, office address)
 - **Domain URLs** in `public/sitemap.xml` (`https://swiftmovelogistics.com/...`)
-- **Live shipment records** in `api/track.js` (or connect your TMS/carrier API inside `api/track.js`)
+
+## Firebase Activation & Console Setup
+
+SwiftMove Logistics is wired to the existing Firebase project (`winter-turbine-3wpgt`) and Firestore database (`ai-studio-logisticstemplat-fad335d7-0e7d-404b-8aa1-29df9604be8e`) defined in `firebase-applet-config.json`.
+
+- **Project Display Name (Branding)**: `Logistics` (do **not** alter `projectId`: `winter-turbine-3wpgt`)
+- **Firestore Database ID**: `ai-studio-logisticstemplat-fad335d7-0e7d-404b-8aa1-29df9604be8e`
+- **Authentication**: Google Sign-In is enabled; optionally enable **Email/Password** under **Firebase Console → Authentication → Sign-in method**.
+- **Admin Access**: Verified `petarh225@gmail.com` or server-created documents under `admins/{uid}`.
+- **Vercel Domain Connection**: Add your deployed domain (e.g. `logisticstemplate.vercel.app`) under **Firebase Console → Authentication → Settings → Authorized domains**.
+

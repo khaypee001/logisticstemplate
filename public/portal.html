@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/styles.css?v=20261128">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -104,12 +104,25 @@
           <div>
             <h2 id="portal-welcome" style="margin:0 0 4px">Welcome back</h2>
             <p id="portal-user-meta" style="margin:0;color:var(--muted);font-size:14.5px"></p>
+            <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="id-pill">SwiftMove Customer ID: <strong id="portal-customer-code">Assigning...</strong></span>
+              <button type="button" id="copy-cust-id-btn" class="btn sm outline">Copy ID</button>
+            </div>
           </div>
           <div class="actions">
             <a id="admin-jump-btn" href="/admin" class="btn sm outline" hidden>Admin Console</a>
+            <button type="button" id="open-prealert-modal-btn" class="btn sm outline">+ Expect Package</button>
             <button type="button" id="open-req-modal-btn" class="btn sm">+ Request Shipment</button>
             <button type="button" id="logout-btn" class="btn sm outline">Sign Out</button>
           </div>
+        </div>
+
+        <div id="portal-notif-box" class="notif-box" hidden>
+          <div class="dash-head">
+            <strong style="color:var(--navy)">Package Notifications (<span id="notif-unread-count">0</span> unread)</strong>
+            <button type="button" id="mark-all-notifs-btn" class="btn sm outline">Mark All Read</button>
+          </div>
+          <div id="portal-notif-list" class="notif-list"></div>
         </div>
 
         <div class="kpi-grid">
@@ -121,6 +134,8 @@
 
         <div class="dash-tabs" role="tablist" aria-label="Portal sections">
           <button type="button" class="dash-tab on" data-portal-tab="shipments">My Shipments</button>
+          <button type="button" class="dash-tab" data-portal-tab="warehouse">Personal Warehouse</button>
+          <button type="button" class="dash-tab" data-portal-tab="packages">Incoming Packages</button>
           <button type="button" class="dash-tab" data-portal-tab="quotes">My Quote Requests</button>
           <button type="button" class="dash-tab" data-portal-tab="profile">Profile Settings</button>
         </div>
@@ -161,6 +176,65 @@
               </thead>
               <tbody id="portal-shipments-body">
                 <tr><td colspan="7" style="text-align:center;color:var(--muted)">Loading shipments...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Personal Warehouse Addresses -->
+        <div id="tab-warehouse" hidden>
+          <div class="dash-head" style="margin-bottom:14px">
+            <div>
+              <h3 style="margin:0 0 4px">Your Personal Warehouse Receiving Addresses</h3>
+              <p style="margin:0;color:var(--muted);font-size:14.5px">Always include your full name and unique SwiftMove Customer ID on supplier shipping labels so parcels are matched directly to your account.</p>
+            </div>
+            <button type="button" id="wh-prealert-btn" class="btn sm">+ Register Expected Package</button>
+          </div>
+          <div id="warehouse-cards-grid" class="wh-grid">
+            <div class="card"><p style="margin:0;color:var(--muted)">Loading warehouse locations...</p></div>
+          </div>
+        </div>
+
+        <!-- Tab: Incoming Packages -->
+        <div id="tab-packages" hidden>
+          <div class="dash-head" style="margin-bottom:14px">
+            <div class="fld" style="max-width:480px;width:100%">
+              <input id="pkg-search" type="search" placeholder="Filter by PKG #, seller tracking #, description..." aria-label="Filter packages">
+              <select id="pkg-status-filter" style="max-width:210px" aria-label="Filter packages by status">
+                <option value="">All package statuses</option>
+                <option value="Expected at Warehouse">Expected at Warehouse</option>
+                <option value="Received at Warehouse">Received at Warehouse</option>
+                <option value="Processing">Processing</option>
+                <option value="Ready for Dispatch">Ready for Dispatch</option>
+                <option value="Shipped from Warehouse">Shipped from Warehouse</option>
+                <option value="In Transit">In Transit</option>
+                <option value="Arrived in Ghana">Arrived in Ghana</option>
+                <option value="Customs Clearance">Customs Clearance</option>
+                <option value="Ready for Delivery">Ready for Delivery</option>
+                <option value="Delivered">Delivered</option>
+              </select>
+            </div>
+            <div class="actions">
+              <button type="button" id="pkg-refresh-btn" class="btn sm outline">Refresh</button>
+              <button type="button" id="pkg-new-prealert-btn" class="btn sm">+ Register Expected Package</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Package #</th>
+                  <th>Seller Tracking #</th>
+                  <th>Warehouse</th>
+                  <th>Description</th>
+                  <th>Weight / Dim</th>
+                  <th>Status</th>
+                  <th>Photos</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="portal-packages-body">
+                <tr><td colspan="8" style="text-align:center;color:var(--muted)">Loading packages...</td></tr>
               </tbody>
             </table>
           </div>
@@ -278,7 +352,38 @@
   </div>
 </div>
 
-<!-- Shipment Timeline Detail Modal -->
+<!-- Pre-Alert Expected Package Modal -->
+<div id="prealert-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="prealert-modal-title">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h3 id="prealert-modal-title">Register Expected Incoming Package</h3>
+      <button type="button" class="btn sm outline" id="close-prealert-modal">Close</button>
+    </div>
+    <form id="prealert-form" class="form-grid">
+      <div class="full">
+        <label for="pa-warehouse">Receiving warehouse</label>
+        <select id="pa-warehouse" required></select>
+      </div>
+      <div class="full">
+        <label for="pa-seller-tracking">Seller / Courier tracking number</label>
+        <input id="pa-seller-tracking" required minlength="2" maxlength="80" placeholder="e.g. SF1234567890 or YT243199012">
+      </div>
+      <div class="full">
+        <label for="pa-description">Product description</label>
+        <textarea id="pa-description" rows="3" required minlength="2" maxlength="500" placeholder="e.g. 4 cartons of wireless accessories / spare parts"></textarea>
+      </div>
+      <div class="full">
+        <label for="pa-notes">Handling / consolidation notes (optional)</label>
+        <input id="pa-notes" maxlength="500" placeholder="Fragile, consolidate with other items, etc.">
+      </div>
+      <div class="full actions">
+        <button type="submit" class="btn" id="submit-prealert-btn">Register Expected Package</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Shipment / Package Timeline Detail Modal -->
 <div id="detail-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
   <div class="modal-panel">
     <div class="modal-head">
@@ -291,7 +396,7 @@
 
 <footer><div class="w footer-grid"><div class="footer-col"><strong style="color:#fff;font-size:18px;display:block;margin-bottom:8px">SwiftMove Logistics</strong><p style="margin:0 0 12px;color:#b9c7e4;max-width:34ch">International ocean, air, road, warehousing, and customs logistics built on clear pricing and live visibility.</p><p style="margin:0;color:#93a6ce;font-size:13.5px">quotes@swiftmovelogistics.com &middot; +1 (555) 010-0199</p></div><div class="footer-col"><h4>Services</h4><a href="/air">Air Freight</a><a href="/ocean">Ocean Freight</a><a href="/road">Road Transport</a><a href="/warehousing">Warehousing</a><a href="/customs">Customs Clearance</a><a href="/door-to-door">Door-to-Door Delivery</a></div><div class="footer-col"><h4>Company</h4><a href="/about">About Us</a><a href="/industries">Industries We Serve</a><a href="/network">Global Network</a><a href="/faqs">FAQs</a><a href="/contact">Contact Us</a></div><div class="footer-col"><h4>Platform</h4><a href="/tracking">Track a Shipment</a><a href="/portal">Customer Portal</a><a href="/admin">Admin Console</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></div></div><div class="w footer-legal"><span>&copy; 2026 SwiftMove Logistics. All rights reserved.</span><span><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></span></div></footer>
 <a class="fab wa" href="https://wa.me/15550100199?text=Hello%20SwiftMove%2C%20I%20need%20help%20with%20a%20shipment." target="_blank" rel="noopener">WhatsApp us</a>
-<script src="/app.js"></script>
-<script type="module" src="/portal.js"></script>
+<script src="/app.js?v=20261128"></script>
+<script type="module" src="/portal.js?v=20261128"></script>
 </body>
 </html>

@@ -9,8 +9,8 @@
   "scripts": {
     "dev": "npm run build && node server.js",
     "start": "node server.js",
-    "build": "esbuild src/firebase-client.ts --bundle --format=esm --minify --outfile=public/firebase-client.js && node --check server.js api/quote.js api/track.js api/health.js",
-    "lint": "tsc --noEmit && eslint firestore.rules && node --check server.js api/quote.js api/track.js api/health.js public/app.js public/portal.js public/admin.js"
+    "build": "esbuild src/firebase-client.ts --bundle --format=esm --minify --outfile=public/firebase-client.js && node --check server.js api/quote.js api/track.js api/health.js api/admin.js",
+    "lint": "tsc --noEmit && eslint firestore.rules && node --check server.js api/quote.js api/track.js api/health.js api/admin.js public/app.js public/portal.js public/admin.js"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

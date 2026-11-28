@@ -4,6 +4,14 @@
   const mb = document.getElementById('mb');
 
   if (mb && nv) {
+    if (!nv.querySelector('a[href="/portal"]')) {
+      const mobilePortal = document.createElement('a');
+      mobilePortal.href = '/portal';
+      mobilePortal.textContent = 'Customer Portal';
+      mobilePortal.className = 'mobile-only-nav';
+      nv.appendChild(mobilePortal);
+    }
+
     mb.addEventListener('click', () => {
       const open = nv.classList.toggle('open');
       mb.setAttribute('aria-expanded', String(open));
@@ -66,7 +74,7 @@
   // Load Firebase client module dynamically if available
   let fb = null;
   try {
-    fb = await import('/firebase-client.js');
+    fb = await import('/firebase-client.js?v=20261128');
   } catch {
     fb = null;
   }
