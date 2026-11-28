@@ -1,17 +1,4 @@
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-let firebaseConfig = null;
-try {
-  const cfgPath = path.resolve(__dirname, '..', 'firebase-applet-config.json');
-  firebaseConfig = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-} catch {
-  firebaseConfig = null;
-}
+import { db, schema } from '../src/db/index.ts';
 
 const ALLOWED_SERVICES = new Set([
   'Air Freight',
@@ -75,59 +62,27 @@ async function readJsonBody(req) {
   return JSON.parse(raw);
 }
 
-async function persistQuoteToFirestore(quote) {
-  if (!firebaseConfig?.projectId || !firebaseConfig?.apiKey) return false;
-  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
-  const docPath = `projects/${firebaseConfig.projectId}/databases/${dbId}/documents/quotes/${quote.referenceId}`;
-  const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    firebaseConfig.projectId
-  )}/databases/${encodeURIComponent(dbId)}/documents:commit?key=${encodeURIComponent(
-    firebaseConfig.apiKey
-  )}`;
-
+async function persistQuoteToDatabase(quote) {
   try {
-    const resp = await fetch(commitUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        writes: [
-          {
-            update: {
-              name: docPath,
-              fields: {
-                referenceId: { stringValue: quote.referenceId },
-                customerUid: { stringValue: '' },
-                name: { stringValue: quote.name },
-                email: { stringValue: quote.email },
-                company: { stringValue: quote.company || '' },
-                phone: { stringValue: quote.phone || '' },
-                service: { stringValue: quote.service },
-                origin: { stringValue: quote.origin || '' },
-                destination: { stringValue: quote.destination || '' },
-                weight: { stringValue: quote.weight || '' },
-                message: { stringValue: quote.message },
-                status: { stringValue: 'New' },
-                quotedAmount: { stringValue: '' },
-                adminNotes: { stringValue: '' },
-              },
-            },
-            currentDocument: { exists: false },
-          },
-          {
-            transform: {
-              document: docPath,
-              fieldTransforms: [
-                { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
-                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-              ],
-            },
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(6000),
+    await db.insert(schema.quotes).values({
+      referenceId: quote.referenceId,
+      customerUid: quote.customerUid || null,
+      name: quote.name,
+      email: quote.email,
+      company: quote.company || '',
+      phone: quote.phone || '',
+      service: quote.service,
+      origin: quote.origin || '',
+      destination: quote.destination || '',
+      weight: quote.weight || '',
+      message: quote.message,
+      status: 'New',
+      quotedAmount: '',
+      adminNotes: '',
     });
-    return resp.ok;
-  } catch {
+    return true;
+  } catch (err) {
+    console.error('Failed to persist quote to Cloud SQL:', err);
     return false;
   }
 }
@@ -163,6 +118,7 @@ export default async function handler(req, res) {
   const destination = sanitizeText(body.destination, 120);
   const weight = sanitizeText(body.weight, 60);
   const message = sanitizeText(body.message, 2500);
+  const customerUid = sanitizeText(body.customerUid, 128) || null;
 
   if (name.length < 2) {
     return res.status(400).json({ ok: false, error: 'Please enter your name.' });
@@ -187,23 +143,21 @@ export default async function handler(req, res) {
       : `Q-${Date.now().toString(36).toUpperCase().slice(-6)}`;
   const createdAt = new Date().toISOString();
 
-  let persisted = false;
-  if (!body.skipFirestorePersist) {
-    persisted = await persistQuoteToFirestore({
-      referenceId,
-      name,
-      email,
-      company,
-      phone,
-      service,
-      origin,
-      destination,
-      weight,
-      message,
-    });
-  }
+  const persisted = await persistQuoteToDatabase({
+    referenceId,
+    customerUid,
+    name,
+    email,
+    company,
+    phone,
+    service,
+    origin,
+    destination,
+    weight,
+    message,
+  });
 
-  let deliveredVia = persisted ? 'firestore' : 'recorded';
+  let deliveredVia = persisted ? 'cloudsql' : 'recorded';
 
   const resendApiKey = process.env.RESEND_API_KEY;
   const quoteToEmail = process.env.QUOTE_TO_EMAIL;
@@ -245,8 +199,6 @@ export default async function handler(req, res) {
 
       if (emailResp.ok) {
         deliveredVia = 'email';
-      } else {
-        console.error('Resend API returned status', emailResp.status);
       }
     } catch (err) {
       console.error('Failed to deliver quote email:', err?.message || err);

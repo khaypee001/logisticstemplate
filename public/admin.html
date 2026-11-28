@@ -38,7 +38,7 @@
       </div>
 
       <!-- Signed-out Admin Sign In -->
-      <div id="admin-auth-view" class="card auth-box" hidden>
+      <div id="admin-auth-view" class="card auth-box" hidden style="display:none !important">
         <h3 style="margin-bottom:8px">Administrator Sign In</h3>
         <p class="fine" style="margin-bottom:18px">Sign in with your verified administrator email account to access operations controls.</p>
         <button type="button" id="admin-google-btn" class="btn outline" style="width:100%;justify-content:center">
@@ -62,7 +62,7 @@
       </div>
 
       <!-- Redirect notice for unauthorized authenticated users -->
-      <div id="admin-denied-view" class="card auth-box" hidden>
+      <div id="admin-denied-view" class="card auth-box" hidden style="display:none !important">
         <h3 style="margin-bottom:8px">Unauthorized Access</h3>
         <p id="denied-detail" style="margin-bottom:18px;color:var(--muted)">Only verified administrators may access this page. Redirecting to the homepage...</p>
         <div class="actions">
@@ -71,7 +71,7 @@
       </div>
 
       <!-- Authenticated Admin Dashboard -->
-      <div id="admin-view" class="dash-shell" hidden>
+      <div id="admin-view" class="dash-shell" hidden style="display:none !important">
         <div class="dash-head">
           <div>
             <h2 style="margin:0 0 4px">Dispatch &amp; Operations</h2>

@@ -42,7 +42,7 @@
       </div>
 
       <!-- Signed-out Authentication View -->
-      <div id="auth-view" class="card auth-box" hidden>
+      <div id="auth-view" class="card auth-box" hidden style="display:none !important">
         <div class="auth-tabs" role="tablist" aria-label="Account access">
           <button type="button" id="tab-btn-login" class="on" role="tab" aria-selected="true">Sign In</button>
           <button type="button" id="tab-btn-register" role="tab" aria-selected="false">Create Account</button>
@@ -68,7 +68,7 @@
           </div>
         </form>
 
-        <form id="register-form" class="form-grid" hidden>
+        <form id="register-form" class="form-grid" hidden style="display:none !important">
           <div class="full">
             <label for="reg-name">Full name</label>
             <input id="reg-name" type="text" autocomplete="name" required minlength="2" maxlength="120" placeholder="Jane Doe">
@@ -99,13 +99,13 @@
       </div>
 
       <!-- Authenticated Customer Workspace -->
-      <div id="portal-view" class="dash-shell" hidden>
+      <div id="portal-view" class="dash-shell" hidden style="display:none !important">
         <div class="dash-head">
           <div>
-            <h2 id="portal-welcome" style="margin:0 0 4px">Welcome back</h2>
+            <h2 id="portal-welcome" style="margin:0 0 4px">Customer Workspace</h2>
             <p id="portal-user-meta" style="margin:0;color:var(--muted);font-size:14.5px"></p>
             <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <span class="id-pill">SwiftMove Customer ID: <strong id="portal-customer-code">Assigning...</strong></span>
+              <span class="id-pill">SwiftMove Customer ID: <strong id="portal-customer-code">—</strong></span>
               <button type="button" id="copy-cust-id-btn" class="btn sm outline">Copy ID</button>
             </div>
           </div>

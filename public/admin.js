@@ -61,9 +61,22 @@ function redirectUnauthorized() {
   allCustomers = [];
   allWarehouses = [];
   allPackages = [];
-  if (adminView) adminView.hidden = true;
-  if (authView) authView.hidden = true;
-  if (deniedView) deniedView.hidden = false;
+  if (loadingBox) {
+    loadingBox.hidden = true;
+    loadingBox.style.setProperty('display', 'none', 'important');
+  }
+  if (adminView) {
+    adminView.hidden = true;
+    adminView.style.setProperty('display', 'none', 'important');
+  }
+  if (authView) {
+    authView.hidden = true;
+    authView.style.setProperty('display', 'none', 'important');
+  }
+  if (deniedView) {
+    deniedView.hidden = false;
+    deniedView.style.removeProperty('display');
+  }
   window.location.replace('/');
 }
 
@@ -1115,7 +1128,10 @@ async function loadAdminWorkspace() {
 
 subscribeAuth(async (user) => {
   activeAdmin = user;
-  if (loadingBox) loadingBox.hidden = true;
+  if (loadingBox) {
+    loadingBox.hidden = true;
+    loadingBox.style.setProperty('display', 'none', 'important');
+  }
 
   if (!user) {
     allShipments = [];
@@ -1123,9 +1139,18 @@ subscribeAuth(async (user) => {
     allCustomers = [];
     allWarehouses = [];
     allPackages = [];
-    if (authView) authView.hidden = false;
-    if (deniedView) deniedView.hidden = true;
-    if (adminView) adminView.hidden = true;
+    if (authView) {
+      authView.hidden = false;
+      authView.style.removeProperty('display');
+    }
+    if (deniedView) {
+      deniedView.hidden = true;
+      deniedView.style.setProperty('display', 'none', 'important');
+    }
+    if (adminView) {
+      adminView.hidden = true;
+      adminView.style.setProperty('display', 'none', 'important');
+    }
     return;
   }
 
@@ -1139,9 +1164,18 @@ subscribeAuth(async (user) => {
     return;
   }
 
-  if (authView) authView.hidden = true;
-  if (deniedView) deniedView.hidden = true;
-  if (adminView) adminView.hidden = false;
+  if (authView) {
+    authView.hidden = true;
+    authView.style.setProperty('display', 'none', 'important');
+  }
+  if (deniedView) {
+    deniedView.hidden = true;
+    deniedView.style.setProperty('display', 'none', 'important');
+  }
+  if (adminView) {
+    adminView.hidden = false;
+    adminView.style.removeProperty('display');
+  }
   const meta = document.getElementById('admin-user-meta');
   if (meta) meta.textContent = `Signed in as ${user.email} (Verified Administrator)`;
   await loadAdminWorkspace();

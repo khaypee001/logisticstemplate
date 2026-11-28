@@ -641,10 +641,60 @@ async function ensureCustomerProfileInternal(
   }
 }
 
+async function portalApiFetch<T = any>(action: string, options: RequestInit = {}): Promise<T> {
+  const token = await getFreshIdToken(false);
+  const headers: Record<string, string> = {
+    ...((options.headers as Record<string, string>) || {}),
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  if (options.body && typeof options.body === 'string') {
+    headers['Content-Type'] = 'application/json';
+  }
+  const res = await fetch(`/api/portal?action=${encodeURIComponent(action)}`, {
+    ...options,
+    headers,
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = 'Portal request failed';
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed?.error) msg = parsed.error;
+    } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
 export async function ensureCustomerProfile(
   user: User,
   overrides?: ProfileOverrides
 ): Promise<CustomerProfile> {
+  try {
+    const res = await portalApiFetch<{ ok: boolean; profile: CustomerProfile }>('profile');
+    if (res?.ok && res.profile) {
+      if (overrides && (overrides.company || overrides.phone || overrides.displayName)) {
+        await updateCustomerProfile(user.uid, {
+          displayName: overrides.displayName || res.profile.displayName,
+          company: overrides.company || res.profile.company,
+          phone: overrides.phone || res.profile.phone,
+        });
+        return {
+          ...res.profile,
+          displayName: overrides.displayName || res.profile.displayName,
+          company: overrides.company || res.profile.company,
+          phone: overrides.phone || res.profile.phone,
+        };
+      }
+      return res.profile;
+    }
+  } catch {
+    // Fallback to Firestore below
+  }
+
   const targetUid = auth.currentUser?.uid || user.uid;
   const existingFlight = inFlightProfileEnsures.get(targetUid);
   if (existingFlight) {
@@ -664,6 +714,12 @@ export async function ensureCustomerProfile(
 }
 
 export async function getCustomerProfile(uid: string): Promise<CustomerProfile | null> {
+  try {
+    const res = await portalApiFetch<{ ok: boolean; profile: CustomerProfile }>('profile');
+    if (res?.ok && res.profile) return res.profile;
+  } catch {
+    // Fallback to Firestore below
+  }
   const path = `customers/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'customers', uid));
@@ -677,13 +733,30 @@ export async function updateCustomerProfile(
   uid: string,
   updates: { displayName: string; company?: string; phone?: string; address?: string; country?: string }
 ): Promise<void> {
-  const currentUser = auth.currentUser;
-  if (!currentUser || currentUser.uid !== uid) {
-    throw new Error('You can only update your own customer profile.');
-  }
   const cleanName = updates.displayName.trim().slice(0, 120);
   if (cleanName.length < 2) {
     throw new Error('Full name must be at least 2 characters.');
+  }
+
+  try {
+    const res = await portalApiFetch<{ ok: boolean; profile: CustomerProfile }>('update-profile', {
+      method: 'POST',
+      body: JSON.stringify({
+        displayName: cleanName,
+        company: (updates.company || '').trim().slice(0, 120),
+        phone: (updates.phone || '').trim().slice(0, 40),
+        address: (updates.address || '').trim().slice(0, 240),
+        country: (updates.country || '').trim().slice(0, 80),
+      }),
+    });
+    if (res?.ok) return;
+  } catch {
+    // Fallback to Firestore below
+  }
+
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== uid) {
+    throw new Error('You can only update your own customer profile.');
   }
   const path = `customers/${uid}`;
   try {
@@ -703,6 +776,19 @@ export async function updateCustomerProfile(
 export async function lookupPublicTracking(rawRef: string): Promise<TrackingPublicRecord | null> {
   const normalized = rawRef.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 32);
   if (!normalized || normalized.length < 4) return null;
+
+  try {
+    const res = await fetch(`/api/track?ref=${encodeURIComponent(normalized)}`, { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.ok && data?.shipment) {
+        return data.shipment as TrackingPublicRecord;
+      }
+    }
+  } catch {
+    // Fall through to Firestore
+  }
+
   const path = `tracking/${normalized}`;
   try {
     const snap = await getDoc(doc(db, 'tracking', normalized));
@@ -716,7 +802,7 @@ export async function lookupPublicTracking(rawRef: string): Promise<TrackingPubl
           return restRes.found ? restRes.data : null;
         }
       } catch {
-        // Fall through to structured error handler below
+        // Fall through
       }
     }
     handleFirestoreError(error, OperationType.GET, path);
@@ -724,6 +810,15 @@ export async function lookupPublicTracking(rawRef: string): Promise<TrackingPubl
 }
 
 export async function listCustomerShipments(uid: string): Promise<ShipmentRecord[]> {
+  try {
+    const res = await portalApiFetch<{ ok: boolean; shipments: ShipmentRecord[] }>('shipments');
+    if (res?.ok && Array.isArray(res.shipments)) {
+      return res.shipments;
+    }
+  } catch {
+    // Fallback to Firestore
+  }
+
   const path = 'shipments';
   try {
     const q = query(
@@ -735,7 +830,6 @@ export async function listCustomerShipments(uid: string): Promise<ShipmentRecord
     const snaps = await getDocs(q);
     return snaps.docs.map((d) => ({ id: d.id, ...(d.data() as ShipmentRecord) }));
   } catch (error) {
-    // Fallback without orderBy if composite index isn't created yet
     try {
       const qFallback = query(collection(db, 'shipments'), where('customerUid', '==', uid), limit(100));
       const snaps = await getDocs(qFallback);
@@ -756,6 +850,18 @@ export async function requestCustomerShipment(input: {
   cargoDescription: string;
   eta?: string;
 }): Promise<ShipmentRecord> {
+  try {
+    const res = await portalApiFetch<{ ok: boolean; shipment: ShipmentRecord }>('request-shipment', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    if (res?.ok && res.shipment) {
+      return res.shipment;
+    }
+  } catch {
+    // Fallback to Firestore
+  }
+
   const user = auth.currentUser;
   if (!user) throw new Error('Please sign in first.');
   const trackingNumber = `SM-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -798,6 +904,15 @@ export async function requestCustomerShipment(input: {
 }
 
 export async function listCustomerQuotes(uid: string): Promise<QuoteRecord[]> {
+  try {
+    const res = await portalApiFetch<{ ok: boolean; quotes: QuoteRecord[] }>('quotes');
+    if (res?.ok && Array.isArray(res.quotes)) {
+      return res.quotes;
+    }
+  } catch {
+    // Fallback to Firestore
+  }
+
   const path = 'quotes';
   try {
     const q = query(collection(db, 'quotes'), where('customerUid', '==', uid), limit(100));
@@ -822,6 +937,17 @@ export async function submitQuoteToFirestore(input: {
   weight?: string;
   message: string;
 }): Promise<void> {
+  try {
+    const res = await fetch('/api/quote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (res.ok) return;
+  } catch {
+    // Fallback to Firestore below
+  }
+
   const path = `quotes/${input.referenceId}`;
   const uid = auth.currentUser?.uid || '';
   try {
@@ -849,6 +975,18 @@ export async function submitQuoteToFirestore(input: {
 }
 
 export async function listActiveWarehouses(): Promise<WarehouseRecord[]> {
+  try {
+    const res = await fetch('/api/portal?action=warehouses', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.warehouses)) {
+        return data.warehouses;
+      }
+    }
+  } catch {
+    // Fallback to Firestore
+  }
+
   const path = 'warehouses';
   try {
     const q = query(collection(db, 'warehouses'), where('active', '==', true), limit(50));
@@ -862,6 +1000,15 @@ export async function listActiveWarehouses(): Promise<WarehouseRecord[]> {
 }
 
 export async function listCustomerPackages(uid: string): Promise<PackageRecord[]> {
+  try {
+    const res = await portalApiFetch<{ ok: boolean; packages: PackageRecord[] }>('packages');
+    if (res?.ok && Array.isArray(res.packages)) {
+      return res.packages;
+    }
+  } catch {
+    // Fallback to Firestore
+  }
+
   const path = 'packages';
   try {
     const q = query(collection(db, 'packages'), where('customerUid', '==', uid), limit(150));
@@ -880,6 +1027,23 @@ export async function preAlertCustomerPackage(input: {
   description: string;
   notes?: string;
 }): Promise<PackageRecord> {
+  try {
+    const res = await portalApiFetch<{ ok: boolean; pkg: PackageRecord }>('pre-alert', {
+      method: 'POST',
+      body: JSON.stringify({
+        warehouseId: input.warehouse.warehouseId,
+        sellerTrackingNumber: input.sellerTrackingNumber,
+        description: input.description,
+        notes: input.notes,
+      }),
+    });
+    if (res?.ok && res.pkg) {
+      return res.pkg;
+    }
+  } catch {
+    // Fallback to Firestore
+  }
+
   const user = auth.currentUser;
   if (!user) throw new Error('Please sign in first.');
   const profile = await ensureCustomerProfile(user);
@@ -949,6 +1113,15 @@ export async function preAlertCustomerPackage(input: {
 }
 
 export async function listCustomerNotifications(uid: string): Promise<NotificationRecord[]> {
+  try {
+    const res = await portalApiFetch<{ ok: boolean; notifications: NotificationRecord[] }>('notifications');
+    if (res?.ok && Array.isArray(res.notifications)) {
+      return res.notifications;
+    }
+  } catch {
+    // Fallback to Firestore
+  }
+
   const path = 'notifications';
   try {
     const q = query(collection(db, 'notifications'), where('customerUid', '==', uid), limit(100));
@@ -962,6 +1135,16 @@ export async function listCustomerNotifications(uid: string): Promise<Notificati
 }
 
 export async function markNotificationRead(notificationId: string): Promise<void> {
+  try {
+    await portalApiFetch('mark-notification-read', {
+      method: 'POST',
+      body: JSON.stringify({ notificationId }),
+    });
+    return;
+  } catch {
+    // Fallback to Firestore
+  }
+
   const path = `notifications/${notificationId}`;
   try {
     await updateDoc(doc(db, 'notifications', notificationId), {
@@ -975,6 +1158,16 @@ export async function markNotificationRead(notificationId: string): Promise<void
 
 export async function markAllNotificationsRead(notificationIds: string[]): Promise<void> {
   if (!notificationIds.length) return;
+  try {
+    await portalApiFetch('mark-all-notifications-read', {
+      method: 'POST',
+      body: JSON.stringify({ notificationIds }),
+    });
+    return;
+  } catch {
+    // Fallback to Firestore
+  }
+
   const path = 'notifications';
   try {
     const batch = writeBatch(db);
@@ -991,6 +1184,18 @@ export async function markAllNotificationsRead(notificationIds: string[]): Promi
 }
 
 export async function loadSiteContent(): Promise<SiteContentRecord | null> {
+  try {
+    const res = await fetch('/api/portal?action=site-content', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.ok && data.content) {
+        return data.content as SiteContentRecord;
+      }
+    }
+  } catch {
+    // Fallback
+  }
+
   const path = 'siteContent/homepage';
   try {
     const snap = await getDoc(doc(db, 'siteContent', 'homepage'));
@@ -1003,7 +1208,7 @@ export async function loadSiteContent(): Promise<SiteContentRecord | null> {
           return restRes.found ? restRes.data : null;
         }
       } catch {
-        // Fall through to structured error handler below
+        // Fall through
       }
     }
     handleFirestoreError(error, OperationType.GET, path);

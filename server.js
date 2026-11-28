@@ -5,6 +5,7 @@ import quoteHandler from './api/quote.js';
 import trackHandler from './api/track.js';
 import healthHandler from './api/health.js';
 import adminHandler from './api/admin.js';
+import portalHandler from './api/portal.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,6 +21,7 @@ app.post('/api/quote', quoteHandler);
 app.get('/api/track', trackHandler);
 app.get('/api/health', healthHandler);
 app.all('/api/admin', adminHandler);
+app.all('/api/portal', portalHandler);
 
 app.use((req, res, next) => {
   if (req.path.length > 1 && req.path.endsWith('/') && !req.path.startsWith('/api/')) {

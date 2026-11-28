@@ -94,8 +94,16 @@ a {
   padding: 9px 16px;
 }
 
-.announce-bar[hidden] {
-  display: none;
+/* Universal strict hidden attribute enforcement */
+[hidden],
+[hidden="true"],
+[hidden="hidden"],
+.announce-bar[hidden],
+.dash-shell[hidden],
+.auth-box[hidden],
+.form-grid[hidden],
+.notif-box[hidden] {
+  display: none !important;
 }
 
 /* White Top Header Bar matching reference */
@@ -1231,6 +1239,9 @@ form.form-grid {
 .dash-shell {
   display: grid;
   gap: 24px;
+}
+.dash-shell[hidden] {
+  display: none !important;
 }
 
 .dash-head {

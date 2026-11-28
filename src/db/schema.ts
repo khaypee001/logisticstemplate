@@ -1,0 +1,133 @@
+import { boolean, integer, jsonb, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
+
+export const users = pgTable('users', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull().unique(),
+  email: text('email').notNull(),
+  customerCode: text('customer_code').unique(),
+  displayName: text('display_name'),
+  company: text('company'),
+  phone: text('phone'),
+  country: text('country'),
+  address: text('address'),
+  role: text('role').default('customer'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const admins = pgTable('admins', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull().unique(),
+  email: text('email').notNull(),
+  role: text('role').default('admin'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const shipments = pgTable('shipments', {
+  id: serial('id').primaryKey(),
+  trackingNumber: text('tracking_number').notNull().unique(),
+  customerUid: text('customer_uid'),
+  customerName: text('customer_name'),
+  customerEmail: text('customer_email'),
+  mode: text('mode'),
+  origin: text('origin'),
+  destination: text('destination'),
+  currentLocation: text('current_location'),
+  status: text('status'),
+  progress: integer('progress').default(0),
+  eta: text('eta'),
+  weightKg: integer('weight_kg').default(0),
+  carrierRef: text('carrier_ref'),
+  cargoDescription: text('cargo_description'),
+  events: jsonb('events').$type<Array<{ title: string; location?: string; time?: string; state?: string }>>(),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const quotes = pgTable('quotes', {
+  id: serial('id').primaryKey(),
+  referenceId: text('reference_id').notNull().unique(),
+  customerUid: text('customer_uid'),
+  name: text('name'),
+  email: text('email'),
+  company: text('company'),
+  phone: text('phone'),
+  service: text('service'),
+  origin: text('origin'),
+  destination: text('destination'),
+  weight: text('weight'),
+  message: text('message'),
+  status: text('status').default('New'),
+  quotedAmount: text('quoted_amount'),
+  adminNotes: text('admin_notes'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const warehouses = pgTable('warehouses', {
+  id: serial('id').primaryKey(),
+  warehouseId: text('warehouse_id').notNull().unique(),
+  name: text('name').notNull(),
+  code: text('code').notNull(),
+  country: text('country'),
+  city: text('city'),
+  streetAddress: text('street_address'),
+  postalCode: text('postal_code'),
+  phone: text('phone'),
+  contactName: text('contact_name'),
+  instructions: text('instructions'),
+  active: boolean('active').default(true),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const packages = pgTable('packages', {
+  id: serial('id').primaryKey(),
+  packageCode: text('package_code').notNull().unique(),
+  customerUid: text('customer_uid'),
+  customerCode: text('customer_code'),
+  customerName: text('customer_name'),
+  customerEmail: text('customer_email'),
+  warehouseId: text('warehouse_id'),
+  warehouseName: text('warehouse_name'),
+  sellerTrackingNumber: text('seller_tracking_number'),
+  status: text('status').default('Received at Warehouse'),
+  progress: integer('progress').default(20),
+  currentLocation: text('current_location'),
+  eta: text('eta'),
+  weightKg: integer('weight_kg').default(0),
+  dimensions: text('dimensions'),
+  description: text('description'),
+  notes: text('notes'),
+  photos: jsonb('photos').$type<string[]>(),
+  events: jsonb('events').$type<Array<{ title: string; location?: string; time?: string; state?: string }>>(),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const notifications = pgTable('notifications', {
+  id: serial('id').primaryKey(),
+  notificationId: text('notification_id').notNull().unique(),
+  customerUid: text('customer_uid').notNull(),
+  title: text('title').notNull(),
+  message: text('message').notNull(),
+  read: boolean('read').default(false),
+  packageCode: text('package_code'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const siteContent = pgTable('site_content', {
+  id: serial('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  heroHeadlinePrefix: text('hero_headline_prefix'),
+  heroHeadlineAccent: text('hero_headline_accent'),
+  heroSubtitle: text('hero_subtitle'),
+  announcementActive: boolean('announcement_active').default(false),
+  announcementText: text('announcement_text'),
+  statShipments: text('stat_shipments'),
+  statCountries: text('stat_countries'),
+  statOnTime: text('stat_ontime'),
+  statSupport: text('stat_support'),
+  updatedBy: text('updated_by'),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});

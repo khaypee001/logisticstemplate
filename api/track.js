@@ -1,17 +1,5 @@
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-let firebaseConfig = null;
-try {
-  const cfgPath = path.resolve(__dirname, '..', 'firebase-applet-config.json');
-  firebaseConfig = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-} catch {
-  firebaseConfig = null;
-}
+import { eq } from 'drizzle-orm';
+import { db, schema } from '../src/db/index.ts';
 
 const FALLBACK_SHIPMENTS = {
   'SM-204817': {
@@ -71,83 +59,7 @@ const FALLBACK_SHIPMENTS = {
       { title: 'Proof of delivery signed', location: 'Munich, DE', time: '27 Nov, 09:32 CET', state: 'done' },
     ],
   },
-  'SM-774192': {
-    reference: 'SM-774192',
-    trackingNumber: 'SM-774192',
-    mode: 'Customs & Warehousing (LCL)',
-    origin: 'Singapore (SGSIN)',
-    destination: 'Los Angeles (USLAX)',
-    currentLocation: 'Singapore Consolidation Hub',
-    status: 'Booked',
-    progress: 22,
-    eta: '18 Dec 2026',
-    carrierRef: 'LCL Consolidation #SG-119',
-    events: [
-      { title: 'Booking confirmed & space allocated', location: 'Singapore', time: '27 Nov, 16:00 SGT', state: 'done' },
-      { title: 'Cargo consolidation at warehouse', location: 'Singapore Hub', time: 'In progress', state: 'current' },
-      { title: 'Export customs clearance', location: 'Singapore (SGSIN)', time: 'Est. 30 Nov', state: 'pending' },
-      { title: 'Vessel departure', location: 'Singapore Port', time: 'Est. 02 Dec', state: 'pending' },
-      { title: 'Arrival & deconsolidation in LA', location: 'Los Angeles (USLAX)', time: 'Est. 18 Dec', state: 'pending' },
-    ],
-  },
 };
-
-function decodeFirestoreValue(v) {
-  if (!v || typeof v !== 'object') return null;
-  if ('stringValue' in v) return v.stringValue;
-  if ('integerValue' in v) return Number(v.integerValue);
-  if ('doubleValue' in v) return Number(v.doubleValue);
-  if ('booleanValue' in v) return Boolean(v.booleanValue);
-  if ('timestampValue' in v) return v.timestampValue;
-  if ('arrayValue' in v) {
-    return (v.arrayValue.values || []).map(decodeFirestoreValue);
-  }
-  if ('mapValue' in v) {
-    const out = {};
-    const fields = v.mapValue.fields || {};
-    for (const key of Object.keys(fields)) {
-      out[key] = decodeFirestoreValue(fields[key]);
-    }
-    return out;
-  }
-  return null;
-}
-
-async function fetchTrackingFromFirestore(refCode) {
-  if (!firebaseConfig?.projectId || !firebaseConfig?.apiKey) return null;
-  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    firebaseConfig.projectId
-  )}/databases/${encodeURIComponent(dbId)}/documents/tracking/${encodeURIComponent(
-    refCode
-  )}?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
-
-  try {
-    const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    if (!resp.ok) return null;
-    const doc = await resp.json();
-    if (!doc?.fields) return null;
-    const decoded = {};
-    for (const key of Object.keys(doc.fields)) {
-      decoded[key] = decodeFirestoreValue(doc.fields[key]);
-    }
-    return {
-      reference: decoded.trackingNumber || refCode,
-      trackingNumber: decoded.trackingNumber || refCode,
-      mode: decoded.mode || 'Freight',
-      origin: decoded.origin || '',
-      destination: decoded.destination || '',
-      currentLocation: decoded.currentLocation || decoded.origin || '',
-      status: decoded.status || 'In Transit',
-      progress: Number(decoded.progress) || 0,
-      eta: decoded.eta || 'Pending',
-      carrierRef: decoded.carrierRef || '',
-      events: Array.isArray(decoded.events) ? decoded.events : [],
-    };
-  } catch {
-    return null;
-  }
-}
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -162,10 +74,66 @@ export default async function handler(req, res) {
     return res.status(400).json({ ok: false, error: 'Enter a valid tracking reference.' });
   }
 
-  const liveShipment = await fetchTrackingFromFirestore(normalized);
-  if (liveShipment) {
-    res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).json({ ok: true, source: 'firestore', shipment: liveShipment });
+  try {
+    const shipRows = await db
+      .select()
+      .from(schema.shipments)
+      .where(eq(schema.shipments.trackingNumber, normalized))
+      .limit(1);
+
+    if (shipRows.length > 0) {
+      const s = shipRows[0];
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).json({
+        ok: true,
+        source: 'cloudsql',
+        shipment: {
+          reference: s.trackingNumber,
+          trackingNumber: s.trackingNumber,
+          mode: s.mode || 'Freight',
+          origin: s.origin || '',
+          destination: s.destination || '',
+          currentLocation: s.currentLocation || s.origin || '',
+          status: s.status || 'In Transit',
+          progress: Number(s.progress) || 0,
+          eta: s.eta || 'Pending',
+          carrierRef: s.carrierRef || '',
+          cargoDescription: s.cargoDescription || '',
+          events: Array.isArray(s.events) ? s.events : [],
+        },
+      });
+    }
+
+    const pkgRows = await db
+      .select()
+      .from(schema.packages)
+      .where(eq(schema.packages.packageCode, normalized))
+      .limit(1);
+
+    if (pkgRows.length > 0) {
+      const p = pkgRows[0];
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).json({
+        ok: true,
+        source: 'cloudsql',
+        shipment: {
+          reference: p.packageCode,
+          trackingNumber: p.packageCode,
+          mode: 'Parcel Consolidation',
+          origin: p.warehouseName || 'Warehouse',
+          destination: 'Destination Hub',
+          currentLocation: p.currentLocation || p.warehouseName || '',
+          status: p.status || 'Received at Warehouse',
+          progress: Number(p.progress) || 20,
+          eta: p.eta || 'Pending',
+          carrierRef: p.sellerTrackingNumber || '',
+          cargoDescription: p.description || '',
+          events: Array.isArray(p.events) ? p.events : [],
+        },
+      });
+    }
+  } catch (err) {
+    console.error('Tracking query error:', err);
   }
 
   const fallback = FALLBACK_SHIPMENTS[normalized];

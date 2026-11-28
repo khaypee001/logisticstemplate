@@ -149,8 +149,14 @@ tabBtnLogin?.addEventListener('click', () => {
   tabBtnLogin.setAttribute('aria-selected', 'true');
   tabBtnRegister?.classList.remove('on');
   tabBtnRegister?.setAttribute('aria-selected', 'false');
-  if (loginForm) loginForm.hidden = false;
-  if (registerForm) registerForm.hidden = true;
+  if (loginForm) {
+    loginForm.hidden = false;
+    loginForm.style.removeProperty('display');
+  }
+  if (registerForm) {
+    registerForm.hidden = true;
+    registerForm.style.setProperty('display', 'none', 'important');
+  }
   showMessage(authMsg, '');
 });
 
@@ -159,8 +165,14 @@ tabBtnRegister?.addEventListener('click', () => {
   tabBtnRegister.setAttribute('aria-selected', 'true');
   tabBtnLogin?.classList.remove('on');
   tabBtnLogin?.setAttribute('aria-selected', 'false');
-  if (registerForm) registerForm.hidden = false;
-  if (loginForm) loginForm.hidden = true;
+  if (registerForm) {
+    registerForm.hidden = false;
+    registerForm.style.removeProperty('display');
+  }
+  if (loginForm) {
+    loginForm.hidden = true;
+    loginForm.style.setProperty('display', 'none', 'important');
+  }
   showMessage(authMsg, '');
 });
 
@@ -212,7 +224,68 @@ registerForm?.addEventListener('submit', async (e) => {
   }
 });
 
+function clearPortalData() {
+  activeUser = null;
+  activeProfile = null;
+  cachedShipments = [];
+  cachedQuotes = [];
+  cachedWarehouses = [];
+  cachedPackages = [];
+  cachedNotifications = [];
+
+  if (welcomeEl) welcomeEl.textContent = 'Customer Workspace';
+  if (userMetaEl) userMetaEl.textContent = '';
+  if (customerCodeEl) customerCodeEl.textContent = '';
+  if (adminJumpBtn) {
+    adminJumpBtn.hidden = true;
+    adminJumpBtn.style.setProperty('display', 'none', 'important');
+  }
+  if (notifBox) {
+    notifBox.hidden = true;
+    notifBox.style.setProperty('display', 'none', 'important');
+  }
+
+  if (shipmentsBody) shipmentsBody.innerHTML = '';
+  if (quotesBody) quotesBody.innerHTML = '';
+  if (packagesBody) packagesBody.innerHTML = '';
+  if (warehouseGridEl) warehouseGridEl.innerHTML = '';
+  if (notifListEl) notifListEl.innerHTML = '';
+
+  const profName = document.getElementById('prof-name');
+  if (profName) profName.value = '';
+  const profEmail = document.getElementById('prof-email');
+  if (profEmail) profEmail.value = '';
+  const profCompany = document.getElementById('prof-company');
+  if (profCompany) profCompany.value = '';
+  const profPhone = document.getElementById('prof-phone');
+  if (profPhone) profPhone.value = '';
+  const profCountry = document.getElementById('prof-country');
+  if (profCountry) profCountry.value = '';
+  const profAddress = document.getElementById('prof-address');
+  if (profAddress) profAddress.value = '';
+
+  const kpiShip = document.getElementById('kpi-shipments');
+  if (kpiShip) kpiShip.textContent = '0';
+  const kpiAct = document.getElementById('kpi-active');
+  if (kpiAct) kpiAct.textContent = '0';
+  const kpiQuotes = document.getElementById('kpi-quotes');
+  if (kpiQuotes) kpiQuotes.textContent = '0';
+  const kpiDel = document.getElementById('kpi-delivered');
+  if (kpiDel) kpiDel.textContent = '0';
+
+  showMessage(portalMsg, '');
+}
+
 logoutBtn?.addEventListener('click', async () => {
+  clearPortalData();
+  if (portalView) {
+    portalView.hidden = true;
+    portalView.style.setProperty('display', 'none', 'important');
+  }
+  if (authView) {
+    authView.hidden = false;
+    authView.style.removeProperty('display');
+  }
   await logoutUser();
 });
 
@@ -784,15 +857,31 @@ async function loadDashboardData() {
 
 subscribeAuth(async (user) => {
   activeUser = user;
-  if (loadingBox) loadingBox.hidden = true;
+  if (loadingBox) {
+    loadingBox.hidden = true;
+    loadingBox.style.setProperty('display', 'none', 'important');
+  }
 
   if (!user) {
-    if (authView) authView.hidden = false;
-    if (portalView) portalView.hidden = true;
+    clearPortalData();
+    if (portalView) {
+      portalView.hidden = true;
+      portalView.style.setProperty('display', 'none', 'important');
+    }
+    if (authView) {
+      authView.hidden = false;
+      authView.style.removeProperty('display');
+    }
     return;
   }
 
-  if (authView) authView.hidden = true;
-  if (portalView) portalView.hidden = false;
+  if (authView) {
+    authView.hidden = true;
+    authView.style.setProperty('display', 'none', 'important');
+  }
+  if (portalView) {
+    portalView.hidden = false;
+    portalView.style.removeProperty('display');
+  }
   await loadDashboardData();
 });

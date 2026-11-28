@@ -9,15 +9,23 @@
   "scripts": {
     "dev": "npm run build && node server.js",
     "start": "node server.js",
-    "build": "esbuild src/firebase-client.ts --bundle --format=esm --minify --outfile=public/firebase-client.js && node --check server.js api/quote.js api/track.js api/health.js api/admin.js",
-    "lint": "tsc --noEmit && eslint firestore.rules && node --check server.js api/quote.js api/track.js api/health.js api/admin.js public/app.js public/portal.js public/admin.js"
+    "build": "esbuild src/firebase-client.ts --bundle --format=esm --minify --outfile=public/firebase-client.js && node --check server.js api/quote.js api/track.js api/health.js api/admin.js api/portal.js",
+    "lint": "tsc --noEmit && eslint firestore.rules && node --check server.js api/quote.js api/track.js api/health.js api/admin.js api/portal.js public/app.js public/portal.js public/admin.js"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@types/dotenv": "^6.1.1",
+    "@types/express": "^5.0.6",
+    "@types/pg": "^8.23.1",
+    "dotenv": "^18.0.10",
+    "drizzle-kit": "^0.31.11",
+    "drizzle-orm": "^0.45.4",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "express": "^4.21.2",
     "firebase": "^13.4.0",
+    "firebase-admin": "^14.5.1",
+    "pg": "^8.23.1",
     "typescript": "^7.0.2"
   }
 }
