@@ -351,6 +351,29 @@ export function subscribeAuth(cb: (user: User | null) => void): () => void {
   return onAuthStateChanged(auth, cb);
 }
 
+interface ProfileOverrides {
+  displayName?: string;
+  company?: string;
+  phone?: string;
+}
+
+const pendingRegistrationOverrides = new Map<string, ProfileOverrides>();
+const inFlightProfileEnsures = new Map<string, Promise<CustomerProfile>>();
+
+function normalizeDisplayName(raw: string | null | undefined, email?: string | null): string {
+  const cleaned = String(raw || '').trim().slice(0, 120);
+  if (cleaned.length >= 2) return cleaned;
+  const emailPrefix = String(email || '').split('@')[0]?.trim().slice(0, 120) || '';
+  if (emailPrefix.length >= 2) return emailPrefix;
+  if (cleaned.length === 1) return `${cleaned} User`;
+  return 'SwiftMove Customer';
+}
+
+function normalizeEmail(raw: string | null | undefined): string {
+  const cleaned = String(raw || '').trim().slice(0, 160);
+  return cleaned.length >= 3 ? cleaned : 'customer@swiftmovelogistics.com';
+}
+
 export async function signInWithGoogle(): Promise<User> {
   const cred = await signInWithPopup(auth, googleProvider);
   await ensureCustomerProfile(cred.user);
@@ -370,20 +393,32 @@ export async function registerWithEmail(params: {
   company?: string;
   phone?: string;
 }): Promise<User> {
-  const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
-  const name = params.displayName.trim().slice(0, 120);
-  await updateProfile(cred.user, { displayName: name });
-  try {
-    await sendEmailVerification(cred.user);
-  } catch {
-    // Non-blocking if email verification quota or template is unset
-  }
-  await ensureCustomerProfile(cred.user, {
+  const trimmedEmail = params.email.trim();
+  const normalizedEmailKey = trimmedEmail.toLowerCase();
+  const name = normalizeDisplayName(params.displayName, trimmedEmail);
+  const overrides: ProfileOverrides = {
     displayName: name,
     company: params.company?.trim().slice(0, 120) || '',
     phone: params.phone?.trim().slice(0, 40) || '',
-  });
-  return cred.user;
+  };
+  pendingRegistrationOverrides.set(normalizedEmailKey, overrides);
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, params.password);
+    try {
+      await updateProfile(cred.user, { displayName: name });
+    } catch {
+      // Non-blocking if auth profile update fails
+    }
+    try {
+      await sendEmailVerification(cred.user);
+    } catch {
+      // Non-blocking if email verification quota or template is unset
+    }
+    await ensureCustomerProfile(cred.user, overrides);
+    return cred.user;
+  } finally {
+    pendingRegistrationOverrides.delete(normalizedEmailKey);
+  }
 }
 
 export async function logoutUser(): Promise<void> {
@@ -440,43 +475,149 @@ export function generateCustomerCode(uid: string): string {
   return `SM-${code}`;
 }
 
-export async function ensureCustomerProfile(
-  user: User,
-  overrides?: { displayName?: string; company?: string; phone?: string }
-): Promise<CustomerProfile> {
-  const path = `customers/${user.uid}`;
-  const ref = doc(db, 'customers', user.uid);
-  const generatedCode = generateCustomerCode(user.uid);
+async function readCustomerDocLive(ref: ReturnType<typeof doc>) {
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const data = snap.data() as CustomerProfile;
-      if (!data.customerCode) {
-        await updateDoc(ref, {
-          customerCode: generatedCode,
-          updatedAt: serverTimestamp(),
-        });
-        return { ...data, customerCode: generatedCode };
-      }
-      return data;
+    return await getDocFromServer(ref);
+  } catch (err) {
+    if (isOfflineError(err)) {
+      return await getDoc(ref);
     }
+    throw err;
+  }
+}
+
+async function ensureCustomerProfileInternal(
+  user: User,
+  overrides?: ProfileOverrides
+): Promise<CustomerProfile> {
+  const currentUser = auth.currentUser;
+  const targetUid = currentUser?.uid || user.uid;
+  if (!targetUid || (currentUser && currentUser.uid !== user.uid)) {
+    throw new Error('Authenticated user mismatch when writing customer profile.');
+  }
+
+  const emailKey = (user.email || '').trim().toLowerCase();
+  const queuedOverrides = emailKey ? pendingRegistrationOverrides.get(emailKey) : undefined;
+  const effectiveOverrides: ProfileOverrides | undefined = overrides || queuedOverrides;
+
+  const path = `customers/${targetUid}`;
+  const ref = doc(db, 'customers', targetUid);
+  const generatedCode = generateCustomerCode(targetUid);
+  const safeDisplayName = normalizeDisplayName(
+    effectiveOverrides?.displayName || user.displayName,
+    user.email
+  );
+  const safeEmail = normalizeEmail(user.email);
+
+  const applyExistingProfileUpdates = async (
+    existingData: Partial<CustomerProfile>
+  ): Promise<CustomerProfile> => {
+    const hasValidCode =
+      typeof existingData.customerCode === 'string' &&
+      /^[A-Z0-9-]{4,24}$/.test(existingData.customerCode);
+    const patch: Record<string, unknown> = {};
+
+    if (!hasValidCode) {
+      patch.customerCode = generatedCode;
+    }
+    if (existingData.uid !== targetUid) {
+      patch.uid = targetUid;
+    }
+    if (!existingData.createdAt) {
+      patch.createdAt = serverTimestamp();
+    }
+    if (!existingData.displayName || String(existingData.displayName).trim().length < 1) {
+      patch.displayName = safeDisplayName;
+    } else if (
+      effectiveOverrides?.displayName &&
+      effectiveOverrides.displayName !== existingData.displayName
+    ) {
+      patch.displayName = normalizeDisplayName(effectiveOverrides.displayName, safeEmail);
+    }
+    if (!existingData.email || String(existingData.email).trim().length < 3) {
+      patch.email = safeEmail;
+    }
+    if (effectiveOverrides?.company && !existingData.company) {
+      patch.company = effectiveOverrides.company.trim().slice(0, 120);
+    }
+    if (effectiveOverrides?.phone && !existingData.phone) {
+      patch.phone = effectiveOverrides.phone.trim().slice(0, 40);
+    }
+
+    if (Object.keys(patch).length > 0) {
+      patch.updatedAt = serverTimestamp();
+      await updateDoc(ref, patch);
+    }
+
+    return {
+      uid: targetUid,
+      customerCode: (hasValidCode ? existingData.customerCode : generatedCode) as string,
+      displayName: String(patch.displayName ?? existingData.displayName ?? safeDisplayName),
+      email: String(patch.email ?? existingData.email ?? safeEmail),
+      company: String(patch.company ?? existingData.company ?? ''),
+      phone: String(patch.phone ?? existingData.phone ?? ''),
+      address: String(existingData.address ?? ''),
+      country: String(existingData.country ?? ''),
+      createdAt: existingData.createdAt ?? patch.createdAt,
+      updatedAt: patch.updatedAt ?? existingData.updatedAt,
+    };
+  };
+
+  try {
+    const snap = await readCustomerDocLive(ref);
+    if (snap.exists()) {
+      return await applyExistingProfileUpdates(snap.data() as Partial<CustomerProfile>);
+    }
+
     const payload: CustomerProfile = {
-      uid: user.uid,
+      uid: targetUid,
       customerCode: generatedCode,
-      displayName: (overrides?.displayName || user.displayName || user.email?.split('@')[0] || 'Customer').slice(0, 120),
-      email: (user.email || 'unknown@swiftmovelogistics.com').slice(0, 160),
-      company: (overrides?.company || '').slice(0, 120),
-      phone: (overrides?.phone || '').slice(0, 40),
+      displayName: safeDisplayName,
+      email: safeEmail,
+      company: (effectiveOverrides?.company || '').trim().slice(0, 120),
+      phone: (effectiveOverrides?.phone || '').trim().slice(0, 40),
       address: '',
       country: '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    await setDoc(ref, payload);
-    return payload;
+
+    try {
+      await setDoc(ref, payload);
+      return payload;
+    } catch (writeErr) {
+      // Handle rare cross-tab race where another tab created the document simultaneously
+      const latestSnap = await readCustomerDocLive(ref).catch(() => null);
+      if (latestSnap && latestSnap.exists()) {
+        return await applyExistingProfileUpdates(latestSnap.data() as Partial<CustomerProfile>);
+      }
+      throw writeErr;
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function ensureCustomerProfile(
+  user: User,
+  overrides?: ProfileOverrides
+): Promise<CustomerProfile> {
+  const targetUid = auth.currentUser?.uid || user.uid;
+  const existingFlight = inFlightProfileEnsures.get(targetUid);
+  if (existingFlight) {
+    const baseProfile = await existingFlight;
+    if (!overrides) {
+      return baseProfile;
+    }
+  }
+
+  const flight = ensureCustomerProfileInternal(user, overrides).finally(() => {
+    if (inFlightProfileEnsures.get(targetUid) === flight) {
+      inFlightProfileEnsures.delete(targetUid);
+    }
+  });
+  inFlightProfileEnsures.set(targetUid, flight);
+  return flight;
 }
 
 export async function getCustomerProfile(uid: string): Promise<CustomerProfile | null> {
@@ -493,10 +634,18 @@ export async function updateCustomerProfile(
   uid: string,
   updates: { displayName: string; company?: string; phone?: string; address?: string; country?: string }
 ): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== uid) {
+    throw new Error('You can only update your own customer profile.');
+  }
+  const cleanName = updates.displayName.trim().slice(0, 120);
+  if (cleanName.length < 2) {
+    throw new Error('Full name must be at least 2 characters.');
+  }
   const path = `customers/${uid}`;
   try {
     await updateDoc(doc(db, 'customers', uid), {
-      displayName: updates.displayName.trim().slice(0, 120),
+      displayName: cleanName,
       company: (updates.company || '').trim().slice(0, 120),
       phone: (updates.phone || '').trim().slice(0, 40),
       address: (updates.address || '').trim().slice(0, 240),
