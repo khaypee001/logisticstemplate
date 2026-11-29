@@ -74,7 +74,7 @@
   // Load Supabase client module dynamically and initialize site-wide real-time notifications
   let fb = null;
   try {
-    fb = await import('/supabase-client.js?v=20261129e');
+    fb = await import('/supabase-client.js?v=20261129f');
     if (fb && typeof fb.startRealtimeNotifications === 'function') {
       fb.startRealtimeNotifications();
     }

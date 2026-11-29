@@ -17,7 +17,8 @@ import {
   subscribeSiteStatsUpdates,
   adminMarkNotificationRead,
   adminMarkAllNotificationsRead,
-} from '/supabase-client.js?v=20261129e';
+  formatMoneyCents,
+} from '/supabase-client.js?v=20261129f';
 
 const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -36,11 +37,16 @@ const quotesBody = document.getElementById('adm-quotes-body');
 const customersBody = document.getElementById('adm-customers-body');
 const warehousesBody = document.getElementById('adm-warehouses-body');
 const packagesBody = document.getElementById('adm-packages-body');
+const invoicesBody = document.getElementById('adm-invoices-body');
+const pendingPayBadge = document.getElementById('adm-pending-pay-badge');
 
 const shipmentModal = document.getElementById('shipment-modal');
 const quoteModal = document.getElementById('quote-modal');
 const warehouseModal = document.getElementById('warehouse-modal');
 const packageModal = document.getElementById('package-modal');
+const createInvoiceModal = document.getElementById('create-invoice-modal');
+const adminInvoiceModal = document.getElementById('admin-invoice-modal');
+const adminInvoiceSheetEl = document.getElementById('admin-invoice-sheet');
 const eventsListEl = document.getElementById('events-list');
 const pkEventsListEl = document.getElementById('pk-events-list');
 const pkPhotoPreviewEl = document.getElementById('pk-photo-preview');
@@ -55,6 +61,8 @@ let allCustomers = [];
 let allWarehouses = [];
 let allPackages = [];
 let allNotifications = [];
+let allInvoices = [];
+let activePreviewInvoice = null;
 const adminNotifBox = document.getElementById('admin-notif-box');
 const adminNotifListEl = document.getElementById('admin-notif-list');
 const adminNotifUnreadCountEl = document.getElementById('adm-notif-unread-count');
@@ -74,6 +82,7 @@ function redirectUnauthorized() {
   allCustomers = [];
   allWarehouses = [];
   allPackages = [];
+  allInvoices = [];
   if (loadingBox) {
     loadingBox.hidden = true;
     loadingBox.style.setProperty('display', 'none', 'important');
@@ -154,9 +163,9 @@ function showMsg(el, text, kind = 'ok') {
 
 function statusClass(status) {
   const s = String(status || '').toLowerCase();
-  if (s === 'delivered' || s === 'approved' || s === 'quoted' || s === 'ready for delivery') return 'ok';
-  if (s === 'on hold' || s === 'archived') return 'err';
-  if (s === 'customs clearance' || s === 'requested' || s === 'new' || s === 'expected at warehouse') return 'warn';
+  if (s === 'delivered' || s === 'approved' || s === 'quoted' || s === 'ready for delivery' || s === 'confirmed & invoiced') return 'ok';
+  if (s === 'on hold' || s === 'archived' || s === 'rejected') return 'err';
+  if (s === 'customs clearance' || s === 'requested' || s === 'new' || s === 'expected at warehouse' || s === 'pending admin confirmation') return 'warn';
   return 'info';
 }
 
@@ -217,7 +226,7 @@ document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
     const target = btn.getAttribute('data-admin-tab');
     document.querySelectorAll('[data-admin-tab]').forEach((b) => b.classList.remove('on'));
     btn.classList.add('on');
-    ['shipments', 'warehouses', 'packages', 'quotes', 'customers', 'cms'].forEach((id) => {
+    ['shipments', 'warehouses', 'packages', 'billing', 'quotes', 'customers', 'cms'].forEach((id) => {
       const panel = document.getElementById(`adm-tab-${id}`);
       if (panel) panel.hidden = id !== target;
     });
@@ -478,6 +487,8 @@ function openShipmentModal(s, isNew) {
   document.getElementById('sh-cust-uid').value = s.customerUid || activeAdmin?.uid || '';
   document.getElementById('sh-weight').value = String(s.weightKg ?? 0);
   document.getElementById('sh-carrier').value = s.carrierRef || '';
+  document.getElementById('sh-fee').value = Number(s.feeCents) > 0 ? (Number(s.feeCents) / 100).toFixed(2) : '';
+  document.getElementById('sh-fee-currency').value = s.feeCurrency === 'USD' ? 'USD' : 'GHS';
   document.getElementById('sh-cargo').value = s.cargoDescription || '';
 
   if (eventsListEl) eventsListEl.innerHTML = '';
@@ -549,6 +560,8 @@ document.getElementById('shipment-form')?.addEventListener('submit', async (e) =
           progress: Number(document.getElementById('sh-progress').value) || 0,
           eta: document.getElementById('sh-eta').value,
           weightKg: Number(document.getElementById('sh-weight').value) || 0,
+          feeCents: Math.max(0, Math.round((Number(document.getElementById('sh-fee').value) || 0) * 100)),
+          feeCurrency: document.getElementById('sh-fee-currency').value || 'GHS',
           carrierRef: document.getElementById('sh-carrier').value,
           cargoDescription: document.getElementById('sh-cargo').value,
           events: collectEvents(),
@@ -632,6 +645,8 @@ document.addEventListener('keydown', (e) => {
     quoteModal?.classList.remove('open');
     warehouseModal?.classList.remove('open');
     packageModal?.classList.remove('open');
+    createInvoiceModal?.classList.remove('open');
+    adminInvoiceModal?.classList.remove('open');
   }
 });
 
@@ -944,6 +959,8 @@ function openPackageModal(p, isNew) {
   document.getElementById('pk-eta').value = p.eta || 'Pending dispatch schedule';
   document.getElementById('pk-weight').value = String(p.weightKg ?? 0);
   document.getElementById('pk-dimensions').value = p.dimensions || '';
+  document.getElementById('pk-fee').value = Number(p.feeCents) > 0 ? (Number(p.feeCents) / 100).toFixed(2) : '';
+  document.getElementById('pk-fee-currency').value = p.feeCurrency === 'USD' ? 'USD' : 'GHS';
   document.getElementById('pk-description').value = p.description || '';
   document.getElementById('pk-notes').value = p.notes || '';
 
@@ -1004,6 +1021,8 @@ document.getElementById('package-form')?.addEventListener('submit', async (e) =>
           currentLocation: document.getElementById('pk-location').value.trim(),
           eta: document.getElementById('pk-eta').value.trim(),
           weightKg: Number(document.getElementById('pk-weight').value) || 0,
+          feeCents: Math.max(0, Math.round((Number(document.getElementById('pk-fee').value) || 0) * 100)),
+          feeCurrency: document.getElementById('pk-fee-currency').value || 'GHS',
           dimensions: document.getElementById('pk-dimensions').value.trim(),
           description: document.getElementById('pk-description').value.trim(),
           notes: document.getElementById('pk-notes').value.trim(),
@@ -1106,6 +1125,378 @@ document.getElementById('cms-form')?.addEventListener('submit', async (e) => {
   }
 });
 
+// --- Payments & Official Invoice Management ---
+
+function buildAdminInvoiceSheetHtml(inv) {
+  const isConfirmed = inv.status === 'Confirmed & Invoiced';
+  const isRejected = inv.status === 'Rejected';
+  const stampCls = isConfirmed ? 'ok' : isRejected ? 'err' : 'warn';
+  const docLabel = isConfirmed ? 'Official Payment Receipt &amp; Tax Invoice' : 'Customer Pickup Payment (Awaiting Confirmation)';
+  const items = Array.isArray(inv.lineItems) ? inv.lineItems : [];
+  const rowsHtml = items
+    .map(
+      (item, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td><strong>${esc(item.code)}</strong><div style="font-size:12px;color:var(--muted)">${esc(item.itemType === 'shipment' ? 'Freight Shipment' : 'Warehouse Parcel')}${item.weightKg > 0 ? ` · ${esc(item.weightKg)} kg` : ''}</div></td>
+        <td>${esc(item.description)}</td>
+        <td><strong>${esc(formatMoneyCents(item.amountCents, inv.currency))}</strong></td>
+      </tr>`
+    )
+    .join('');
+
+  return `
+    <div class="inv-header">
+      <div>
+        <div class="inv-brand-row">
+          <svg width="34" height="34" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19" fill="#0b1f4b"/><path d="M9 28c6-10 15-15 27-16" fill="none" stroke="#ff6a13" stroke-width="4.2" stroke-linecap="round"/><path d="M29 7l9 5-7 8" fill="none" stroke="#ff6a13" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 33c7-4 14-5 21-4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity=".85"/></svg>
+          <div>
+            <strong style="font-size:18px;color:var(--navy);display:block;line-height:1.1">SwiftMove Logistics</strong>
+            <span style="font-size:12px;color:var(--muted)">Global Freight &amp; Pickup Operations</span>
+          </div>
+        </div>
+        <div style="font-size:12.5px;color:var(--muted)">quotes@swiftmovelogistics.com &middot; +1 (555) 010-0199</div>
+      </div>
+      <div class="inv-title-block">
+        <div class="inv-doc-label">${docLabel}</div>
+        <div class="inv-number">${esc(inv.invoiceNumber)}</div>
+        <span class="inv-stamp ${stampCls}">${esc(inv.status)}</span>
+      </div>
+    </div>
+
+    <div class="inv-meta-grid">
+      <div class="inv-meta-card">
+        <h4>Billed To</h4>
+        <div><strong>${esc(inv.customerName)}</strong> (${esc(inv.customerCode || 'Customer')})</div>
+        <div>${esc(inv.customerEmail)}</div>
+        ${inv.customerPhone ? `<div>WhatsApp / Tel: ${esc(inv.customerPhone)}</div>` : ''}
+      </div>
+      <div class="inv-meta-card">
+        <h4>Settlement &amp; Pickup Details</h4>
+        <div><strong>Payment Ref:</strong> ${esc(inv.paymentReference)} <span class="test-mode-tag" style="margin-left:4px">${inv.paymentProvider === 'paystack' ? 'Paystack' : 'Test Mode'}</span></div>
+        <div><strong>Method:</strong> ${esc(inv.paymentMethod)}</div>
+        <div><strong>Pickup Window:</strong> ${esc(inv.pickupSchedule || 'At Pickup Desk')}</div>
+        <div><strong>Issued:</strong> ${esc(formatTimestamp(inv.confirmedAt || inv.paidAt || inv.createdAt))}</div>
+        ${inv.confirmedBy ? `<div><strong>Confirmed By:</strong> ${esc(inv.confirmedBy)}</div>` : ''}
+      </div>
+    </div>
+
+    <table class="inv-table">
+      <thead>
+        <tr>
+          <th style="width:36px">#</th>
+          <th>Reference</th>
+          <th>Cargo / Handling Description</th>
+          <th>Amount</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+
+    <div class="inv-totals-wrap">
+      <div class="inv-totals">
+        <div class="inv-totals-row"><span>Subtotal</span><span>${esc(formatMoneyCents(inv.subtotalCents, inv.currency))}</span></div>
+        <div class="inv-totals-row"><span>Processing Fee (1.5%)</span><span>${esc(formatMoneyCents(inv.serviceFeeCents, inv.currency))}</span></div>
+        <div class="inv-totals-grand"><span>${isConfirmed ? 'Total Paid' : 'Amount Due'}</span><span>${esc(formatMoneyCents(inv.totalCents, inv.currency))}</span></div>
+      </div>
+    </div>
+
+    ${inv.pickupNotes ? `<p class="fine" style="margin:14px 0 0"><strong>Pickup Notes:</strong> ${esc(inv.pickupNotes)}</p>` : ''}
+
+    <div class="inv-footer-note">
+      <span>Verified SwiftMove Operations Receipt &mdash; Present upon cargo collection.</span>
+      <span>Powered by Kay Dev Solutions</span>
+    </div>
+  `;
+}
+
+function buildInvoicePlainText(inv) {
+  const items = Array.isArray(inv.lineItems) ? inv.lineItems : [];
+  const itemLines = items
+    .map((i, idx) => `${idx + 1}. ${i.code} — ${i.description}: ${formatMoneyCents(i.amountCents, inv.currency)}`)
+    .join('\n');
+  return [
+    `*SWIFTMOVE LOGISTICS — ${inv.status === 'Confirmed & Invoiced' ? 'OFFICIAL PICKUP INVOICE' : 'PICKUP PAYMENT RECEIPT'}*`,
+    `Invoice No: *${inv.invoiceNumber}*`,
+    `Payment Ref: ${inv.paymentReference}`,
+    `Status: *${inv.status}*`,
+    `Customer: ${inv.customerName} (${inv.customerCode || inv.customerEmail})`,
+    `Pickup Schedule: ${inv.pickupSchedule || 'At Pickup Desk'}`,
+    '',
+    '*Items Covered:*',
+    itemLines,
+    '',
+    `Subtotal: ${formatMoneyCents(inv.subtotalCents, inv.currency)}`,
+    `Processing Fee: ${formatMoneyCents(inv.serviceFeeCents, inv.currency)}`,
+    `*Total Paid: ${formatMoneyCents(inv.totalCents, inv.currency)}*`,
+    '',
+    `Thank you for shipping with SwiftMove Logistics! Present ${inv.invoiceNumber} at pickup.`,
+  ].join('\n');
+}
+
+function updateWhatsAppInvoiceLink(inv, rawPhone) {
+  const link = document.getElementById('adm-wa-send-link');
+  if (!link || !inv) return;
+  const digits = String(rawPhone || '').replace(/[^\d]/g, '');
+  const text = buildInvoicePlainText(inv);
+  link.href = digits
+    ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
+    : `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+function openAdminInvoiceModal(inv) {
+  if (!adminInvoiceModal || !adminInvoiceSheetEl || !inv) return;
+  activePreviewInvoice = inv;
+  const titleEl = document.getElementById('adm-inv-modal-title');
+  if (titleEl) titleEl.textContent = `Invoice ${inv.invoiceNumber}`;
+  adminInvoiceSheetEl.innerHTML = buildAdminInvoiceSheetHtml(inv);
+
+  const isPending = inv.status === 'Pending Admin Confirmation';
+  const confirmBtn = document.getElementById('adm-inv-confirm-btn');
+  const rejectBtn = document.getElementById('adm-inv-reject-btn');
+  const rejectBox = document.getElementById('adm-inv-reject-box');
+  if (confirmBtn) confirmBtn.hidden = !isPending;
+  if (rejectBtn) rejectBtn.hidden = !isPending;
+  if (rejectBox) rejectBox.hidden = true;
+
+  const cust = allCustomers.find((c) => c.uid === inv.customerUid);
+  const waInput = document.getElementById('adm-wa-phone');
+  const phone = inv.customerPhone || cust?.phone || '';
+  if (waInput) waInput.value = phone;
+  updateWhatsAppInvoiceLink(inv, phone);
+
+  adminInvoiceModal.classList.add('open');
+}
+
+async function confirmInvoiceAndOpenModal(invoiceNumber) {
+  showMsg(adminMsg, '');
+  const res = await adminApiFetch('confirm-payment', {
+    method: 'POST',
+    body: { invoiceNumber },
+  });
+  showMsg(
+    adminMsg,
+    `Payment confirmed! Official invoice ${invoiceNumber} generated and customer notified.`,
+    'ok'
+  );
+  await loadAdminWorkspace();
+  const updated = allInvoices.find((i) => i.invoiceNumber === invoiceNumber) || res.invoice;
+  if (updated) openAdminInvoiceModal(updated);
+}
+
+function renderInvoices() {
+  const pendingCount = allInvoices.filter((i) => i.status === 'Pending Admin Confirmation').length;
+  if (pendingPayBadge) {
+    pendingPayBadge.textContent = String(pendingCount);
+    pendingPayBadge.hidden = pendingCount === 0;
+  }
+
+  if (!invoicesBody) return;
+  const term = (document.getElementById('adm-inv-search')?.value || '').trim().toLowerCase();
+  const statusVal = document.getElementById('adm-inv-filter')?.value || '';
+
+  const filtered = allInvoices.filter((inv) => {
+    if (statusVal && inv.status !== statusVal) return false;
+    if (!term) return true;
+    const itemsStr = Array.isArray(inv.itemCodes) ? inv.itemCodes.join(' ') : '';
+    const hay = `${inv.invoiceNumber} ${inv.paymentReference} ${inv.customerName} ${inv.customerEmail} ${inv.customerCode} ${itemsStr}`.toLowerCase();
+    return hay.includes(term);
+  });
+
+  if (filtered.length === 0) {
+    invoicesBody.innerHTML =
+      '<tr><td colspan="8" style="text-align:center;color:var(--muted)">No pickup payments or invoices match your filter.</td></tr>';
+    return;
+  }
+
+  invoicesBody.innerHTML = filtered
+    .map((inv) => {
+      const itemsStr = Array.isArray(inv.itemCodes) ? inv.itemCodes.join(', ') : '';
+      const isPending = inv.status === 'Pending Admin Confirmation';
+      return `
+      <tr>
+        <td><strong>${esc(inv.invoiceNumber)}</strong></td>
+        <td><code>${esc(inv.paymentReference)}</code></td>
+        <td><div><strong>${esc(inv.customerName)}</strong> (${esc(inv.customerCode || '—')})</div><div style="font-size:12px;color:var(--muted)">${esc(inv.customerPhone || inv.customerEmail)}</div></td>
+        <td>${esc(itemsStr)}</td>
+        <td><strong>${esc(formatMoneyCents(inv.totalCents, inv.currency))}</strong></td>
+        <td><div>${esc(inv.paymentMethod)}</div><div style="font-size:12px;color:var(--muted)">${esc(inv.pickupSchedule || '')}</div></td>
+        <td><span class="status-text ${statusClass(inv.status)}">${esc(inv.status)}</span></td>
+        <td>
+          <div class="actions">
+            ${isPending ? `<button type="button" class="btn sm" data-confirm-inv="${esc(inv.invoiceNumber)}">Confirm &amp; Invoice</button>` : ''}
+            <button type="button" class="btn sm outline" data-open-adm-inv="${esc(inv.invoiceNumber)}">View / Print / WA</button>
+          </div>
+        </td>
+      </tr>`;
+    })
+    .join('');
+
+  invoicesBody.querySelectorAll('[data-confirm-inv]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const invNum = btn.getAttribute('data-confirm-inv');
+      if (!invNum) return;
+      btn.disabled = true;
+      try {
+        await confirmInvoiceAndOpenModal(invNum);
+      } catch (err) {
+        showMsg(adminMsg, err?.message || 'Could not confirm payment.', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  invoicesBody.querySelectorAll('[data-open-adm-inv]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const found = allInvoices.find((i) => i.invoiceNumber === btn.getAttribute('data-open-adm-inv'));
+      if (found) openAdminInvoiceModal(found);
+    });
+  });
+}
+
+document.getElementById('adm-inv-search')?.addEventListener('input', renderInvoices);
+document.getElementById('adm-inv-filter')?.addEventListener('change', renderInvoices);
+document.getElementById('adm-wa-phone')?.addEventListener('input', (e) => {
+  if (activePreviewInvoice) updateWhatsAppInvoiceLink(activePreviewInvoice, e.target.value);
+});
+
+document.getElementById('adm-inv-confirm-btn')?.addEventListener('click', async (e) => {
+  if (!activePreviewInvoice) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    await confirmInvoiceAndOpenModal(activePreviewInvoice.invoiceNumber);
+  } catch (err) {
+    showMsg(adminMsg, err?.message || 'Could not confirm payment.', 'err');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('adm-inv-reject-btn')?.addEventListener('click', () => {
+  const box = document.getElementById('adm-inv-reject-box');
+  if (box) box.hidden = !box.hidden;
+});
+
+document.getElementById('adm-inv-reject-confirm')?.addEventListener('click', async (e) => {
+  if (!activePreviewInvoice) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  const reason = document.getElementById('adm-inv-reject-reason')?.value || 'Payment verification failed.';
+  try {
+    await adminApiFetch('reject-payment', {
+      method: 'POST',
+      body: { invoiceNumber: activePreviewInvoice.invoiceNumber, reason },
+    });
+    adminInvoiceModal?.classList.remove('open');
+    showMsg(adminMsg, `Payment ${activePreviewInvoice.invoiceNumber} marked Rejected.`, 'ok');
+    await loadAdminWorkspace();
+  } catch (err) {
+    showMsg(adminMsg, err?.message || 'Could not reject payment.', 'err');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('adm-inv-print-btn')?.addEventListener('click', () => {
+  if (!adminInvoiceModal) return;
+  document.body.classList.add('sm-printing-invoice');
+  adminInvoiceModal.classList.add('printing-target');
+  const cleanup = () => {
+    document.body.classList.remove('sm-printing-invoice');
+    adminInvoiceModal.classList.remove('printing-target');
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  window.print();
+  setTimeout(cleanup, 1200);
+});
+
+document.getElementById('adm-inv-copy-btn')?.addEventListener('click', async (e) => {
+  if (!activePreviewInvoice) return;
+  const btn = e.currentTarget;
+  const text = buildInvoicePlainText(activePreviewInvoice);
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = 'Copied!';
+    setTimeout(() => {
+      btn.textContent = 'Copy Text';
+    }, 1800);
+  } catch {
+    showMsg(adminMsg, 'Copy failed — select and copy text directly from the invoice.', 'err');
+  }
+});
+
+document.getElementById('close-adm-inv-modal')?.addEventListener('click', () => {
+  adminInvoiceModal?.classList.remove('open');
+});
+adminInvoiceModal?.addEventListener('click', (e) => {
+  if (e.target === adminInvoiceModal) adminInvoiceModal.classList.remove('open');
+});
+
+document.getElementById('new-invoice-btn')?.addEventListener('click', () => {
+  const sel = document.getElementById('ci-customer-select');
+  if (sel) {
+    sel.innerHTML =
+      '<option value="">Choose registered customer...</option>' +
+      allCustomers
+        .map(
+          (c) =>
+            `<option value="${esc(c.uid)}">${esc(c.customerCode || 'SM-?')} — ${esc(c.displayName)} (${esc(c.email)})</option>`
+        )
+        .join('');
+  }
+  createInvoiceModal?.classList.add('open');
+});
+
+document.getElementById('ci-customer-select')?.addEventListener('change', (e) => {
+  const cust = allCustomers.find((c) => c.uid === e.target.value);
+  const phoneEl = document.getElementById('ci-phone');
+  if (cust && phoneEl && cust.phone) phoneEl.value = cust.phone;
+});
+
+document.getElementById('close-ci-modal')?.addEventListener('click', () => {
+  createInvoiceModal?.classList.remove('open');
+});
+createInvoiceModal?.addEventListener('click', (e) => {
+  if (e.target === createInvoiceModal) createInvoiceModal.classList.remove('open');
+});
+
+document.getElementById('create-invoice-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('save-ci-btn');
+  if (btn) btn.disabled = true;
+  showMsg(adminMsg, '');
+  try {
+    const res = await adminApiFetch('create-invoice', {
+      method: 'POST',
+      body: {
+        customerUid: document.getElementById('ci-customer-select').value,
+        itemCode: document.getElementById('ci-item-code').value.trim().toUpperCase(),
+        customerPhone: document.getElementById('ci-phone').value.trim(),
+        currency: document.getElementById('ci-currency').value,
+        amount: Number(document.getElementById('ci-amount').value) || 0,
+        description: document.getElementById('ci-description').value.trim(),
+        paymentMethod: document.getElementById('ci-method').value,
+        pickupSchedule: document.getElementById('ci-schedule').value.trim(),
+        includeServiceFee: document.getElementById('ci-include-fee').checked,
+        confirmImmediately: document.getElementById('ci-confirm-now').checked,
+      },
+    });
+    createInvoiceModal?.classList.remove('open');
+    e.target.reset();
+    showMsg(adminMsg, `Official invoice ${res.invoice?.invoiceNumber} generated.`, 'ok');
+    await loadAdminWorkspace();
+    const createdInv = allInvoices.find((i) => i.invoiceNumber === res.invoice?.invoiceNumber) || res.invoice;
+    if (createdInv) openAdminInvoiceModal(createdInv);
+  } catch (err) {
+    showMsg(adminMsg, err?.message || 'Failed to generate invoice.', 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 // Filters
 document.getElementById('adm-ship-search')?.addEventListener('input', renderShipments);
 document.getElementById('adm-ship-filter')?.addEventListener('change', renderShipments);
@@ -1159,6 +1550,14 @@ function renderAdminNotifications() {
           // Non-blocking
         }
       }
+      if (refCode.startsWith('INV-') || refCode.startsWith('SM-TEST-')) {
+        document.querySelector('[data-admin-tab="billing"]')?.click();
+        const foundInv = allInvoices.find(
+          (i) => i.invoiceNumber === refCode || i.paymentReference === refCode
+        );
+        if (foundInv) openAdminInvoiceModal(foundInv);
+        return;
+      }
       if (refCode.startsWith('Q-')) {
         document.querySelector('[data-admin-tab="quotes"]')?.click();
         const foundQuote = allQuotes.find((q) => q.referenceId === refCode);
@@ -1206,6 +1605,7 @@ async function loadAdminWorkspace() {
     allWarehouses = data.warehouses || [];
     allPackages = data.packages || [];
     allNotifications = data.notifications || [];
+    allInvoices = data.invoices || [];
     const content = data.siteContent || null;
 
     const pendingQuotes = allQuotes.filter((q) => q.status === 'New' || q.status === 'Reviewed').length;
@@ -1232,6 +1632,7 @@ async function loadAdminWorkspace() {
     renderShipments();
     renderWarehouses();
     renderPackages();
+    renderInvoices();
     renderQuotes();
     renderCustomers();
   } catch (err) {
@@ -1281,6 +1682,7 @@ subscribeAuth(async (user) => {
     allWarehouses = [];
     allPackages = [];
     allNotifications = [];
+    allInvoices = [];
     renderAdminNotifications();
     if (authView) {
       authView.hidden = false;

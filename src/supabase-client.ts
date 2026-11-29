@@ -793,6 +793,106 @@ export async function adminSaveSiteContent(content: any) {
   });
 }
 
+// --- Pickup Billing & Official Invoices ---
+
+export function normalizeCurrency(raw?: string | null): string {
+  const code = String(raw || 'GHS').trim().toUpperCase();
+  return code === 'USD' || code === 'GHS' ? code : 'GHS';
+}
+
+export function computeItemFeeCents(item: {
+  feeCents?: number | null;
+  weightKg?: number | null;
+  itemType?: 'package' | 'shipment';
+}): number {
+  const configured = Number(item?.feeCents) || 0;
+  if (configured > 0) return Math.round(configured);
+  const weight = Math.max(1, Number(item?.weightKg) || 1);
+  if (item?.itemType === 'shipment') {
+    return Math.min(2500000, Math.max(25000, Math.round(weight * 4500)));
+  }
+  return Math.min(1500000, Math.max(15000, Math.round(10000 + weight * 6500)));
+}
+
+export function computeServiceFeeCents(subtotalCents: number): number {
+  if (subtotalCents <= 0) return 0;
+  return Math.round(subtotalCents * 0.015);
+}
+
+export function formatMoneyCents(amountCents: number, currency = 'GHS'): string {
+  const cur = normalizeCurrency(currency);
+  const amount = (Number(amountCents) || 0) / 100;
+  const formatted = amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `${cur} ${formatted}`;
+}
+
+export async function listCustomerInvoices() {
+  try {
+    const res = await portalApiFetch('invoices');
+    return res?.invoices || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function submitCustomerPickupPayment(payload: {
+  items: Array<{ type: 'package' | 'shipment'; code: string }>;
+  paymentMethod: string;
+  customerPhone?: string;
+  pickupSchedule?: string;
+  pickupNotes?: string;
+}) {
+  const res = await portalApiFetch('submit-pickup-payment', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (res?.adminNotification) {
+    void relayRealtimeBroadcast(res.adminNotification);
+  }
+  return res.invoice;
+}
+
+export async function adminListInvoices() {
+  const res = await adminApiFetch('invoices');
+  return res?.invoices || [];
+}
+
+export async function adminConfirmPayment(invoiceNumber: string) {
+  const res = await adminApiFetch('confirm-payment', {
+    method: 'POST',
+    body: JSON.stringify({ invoiceNumber }),
+  });
+  if (res?.notification) {
+    void relayRealtimeBroadcast(res.notification);
+  }
+  return res.invoice;
+}
+
+export async function adminRejectPayment(invoiceNumber: string, reason: string) {
+  const res = await adminApiFetch('reject-payment', {
+    method: 'POST',
+    body: JSON.stringify({ invoiceNumber, reason }),
+  });
+  if (res?.notification) {
+    void relayRealtimeBroadcast(res.notification);
+  }
+  return res.invoice;
+}
+
+export async function adminCreateInvoice(payload: any) {
+  const res = await adminApiFetch('create-invoice', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (res?.notification) {
+    void relayRealtimeBroadcast(res.notification);
+  }
+  return res.invoice;
+}
+
 export function formatTimestamp(ts: any) {
   if (!ts) return 'Recent';
   try {

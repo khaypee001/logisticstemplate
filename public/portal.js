@@ -23,7 +23,12 @@ import {
   startRealtimeNotifications,
   isNotificationSoundEnabled,
   setNotificationSoundEnabled,
-} from '/supabase-client.js?v=20261129e';
+  listCustomerInvoices,
+  submitCustomerPickupPayment,
+  computeItemFeeCents,
+  computeServiceFeeCents,
+  formatMoneyCents,
+} from '/supabase-client.js?v=20261129f';
 
 const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -56,6 +61,12 @@ const reqModal = document.getElementById('req-modal');
 const prealertModal = document.getElementById('prealert-modal');
 const detailModal = document.getElementById('detail-modal');
 const detailModalBody = document.getElementById('detail-modal-body');
+const payModal = document.getElementById('pay-modal');
+const payItemsListEl = document.getElementById('pay-items-list');
+const invoiceModal = document.getElementById('invoice-modal');
+const invoiceSheetEl = document.getElementById('portal-invoice-sheet');
+const unpaidBody = document.getElementById('portal-unpaid-body');
+const invoicesBody = document.getElementById('portal-invoices-body');
 
 const customerCodeEl = document.getElementById('portal-customer-code');
 const copyCustIdBtn = document.getElementById('copy-cust-id-btn');
@@ -74,6 +85,7 @@ let cachedQuotes = [];
 let cachedWarehouses = [];
 let cachedPackages = [];
 let cachedNotifications = [];
+let cachedInvoices = [];
 
 function showMessage(el, text, kind = 'ok') {
   if (!el) return;
@@ -119,9 +131,9 @@ if (initialRedirectError) {
 
 function statusClass(status) {
   const s = String(status || '').toLowerCase();
-  if (s === 'delivered' || s === 'approved' || s === 'quoted' || s === 'ready for delivery') return 'ok';
-  if (s === 'on hold' || s === 'archived') return 'err';
-  if (s === 'customs clearance' || s === 'requested' || s === 'new' || s === 'expected at warehouse') return 'warn';
+  if (s === 'delivered' || s === 'approved' || s === 'quoted' || s === 'ready for delivery' || s === 'confirmed & invoiced') return 'ok';
+  if (s === 'on hold' || s === 'archived' || s === 'rejected') return 'err';
+  if (s === 'customs clearance' || s === 'requested' || s === 'new' || s === 'expected at warehouse' || s === 'pending admin confirmation') return 'warn';
   return 'info';
 }
 
@@ -252,6 +264,7 @@ function clearPortalData() {
   cachedWarehouses = [];
   cachedPackages = [];
   cachedNotifications = [];
+  cachedInvoices = [];
 
   if (welcomeEl) welcomeEl.textContent = 'Customer Workspace';
   if (userMetaEl) userMetaEl.textContent = '';
@@ -270,6 +283,8 @@ function clearPortalData() {
   if (packagesBody) packagesBody.innerHTML = '';
   if (warehouseGridEl) warehouseGridEl.innerHTML = '';
   if (notifListEl) notifListEl.innerHTML = '';
+  if (unpaidBody) unpaidBody.innerHTML = '';
+  if (invoicesBody) invoicesBody.innerHTML = '';
 
   const profName = document.getElementById('prof-name');
   if (profName) profName.value = '';
@@ -315,7 +330,7 @@ document.querySelectorAll('[data-portal-tab]').forEach((btn) => {
     const target = btn.getAttribute('data-portal-tab');
     document.querySelectorAll('[data-portal-tab]').forEach((b) => b.classList.remove('on'));
     btn.classList.add('on');
-    ['shipments', 'warehouse', 'packages', 'quotes', 'profile'].forEach((id) => {
+    ['shipments', 'warehouse', 'packages', 'billing', 'quotes', 'profile'].forEach((id) => {
       const panel = document.getElementById(`tab-${id}`);
       if (panel) panel.hidden = id !== target;
     });
@@ -326,6 +341,52 @@ copyCustIdBtn?.addEventListener('click', () => {
   const code = activeProfile?.customerCode || (activeUser ? generateCustomerCode(activeUser.uid) : '');
   copyTextWithFeedback(code, copyCustIdBtn, 'Copy ID');
 });
+
+function getActiveInvoiceForCode(code) {
+  const upper = String(code || '').trim().toUpperCase();
+  if (!upper) return null;
+  return (
+    cachedInvoices.find(
+      (inv) =>
+        inv.status !== 'Rejected' &&
+        Array.isArray(inv.itemCodes) &&
+        inv.itemCodes.some((c) => String(c).toUpperCase() === upper)
+    ) || null
+  );
+}
+
+function getPayableItems() {
+  const items = [];
+  for (const p of cachedPackages) {
+    const activeInv = getActiveInvoiceForCode(p.packageCode);
+    if (!activeInv) {
+      items.push({
+        type: 'package',
+        code: String(p.packageCode).toUpperCase(),
+        description: `${p.description || 'Warehouse Parcel'}${p.warehouseName ? ` · ${p.warehouseName}` : ''}`,
+        weightKg: Number(p.weightKg) || 0,
+        status: p.status,
+        currency: p.feeCurrency || 'GHS',
+        feeCents: computeItemFeeCents({ feeCents: p.feeCents, weightKg: p.weightKg, itemType: 'package' }),
+      });
+    }
+  }
+  for (const s of cachedShipments) {
+    const activeInv = getActiveInvoiceForCode(s.trackingNumber);
+    if (!activeInv) {
+      items.push({
+        type: 'shipment',
+        code: String(s.trackingNumber).toUpperCase(),
+        description: `${s.cargoDescription || s.mode || 'Freight Shipment'} (${s.origin || 'Origin'} → ${s.destination || 'Destination'})`,
+        weightKg: Number(s.weightKg) || 0,
+        status: s.status,
+        currency: s.feeCurrency || 'GHS',
+        feeCents: computeItemFeeCents({ feeCents: s.feeCents, weightKg: s.weightKg, itemType: 'shipment' }),
+      });
+    }
+  }
+  return items;
+}
 
 function renderShipmentsTable() {
   if (!shipmentsBody) return;
@@ -346,8 +407,12 @@ function renderShipmentsTable() {
   }
 
   shipmentsBody.innerHTML = filtered
-    .map(
-      (s) => `
+    .map((s) => {
+      const inv = getActiveInvoiceForCode(s.trackingNumber);
+      const payAction = inv
+        ? `<button type="button" class="btn sm outline" data-view-inv="${esc(inv.invoiceNumber)}">${inv.status === 'Confirmed & Invoiced' ? 'Invoice' : 'Pending'}</button>`
+        : `<button type="button" class="btn sm" data-pay-code="${esc(s.trackingNumber)}">Pay Pickup</button>`;
+      return `
       <tr>
         <td><strong>${esc(s.trackingNumber)}</strong></td>
         <td>${esc(s.mode)}</td>
@@ -356,10 +421,13 @@ function renderShipmentsTable() {
         <td><span class="status-text ${statusClass(s.status)}">${esc(s.status)}</span></td>
         <td>${esc(s.eta)}</td>
         <td>
-          <button type="button" class="btn sm outline" data-view-ship="${esc(s.trackingNumber)}">Timeline</button>
+          <div class="actions">
+            <button type="button" class="btn sm outline" data-view-ship="${esc(s.trackingNumber)}">Timeline</button>
+            ${payAction}
+          </div>
         </td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join('');
 
   shipmentsBody.querySelectorAll('[data-view-ship]').forEach((btn) => {
@@ -367,6 +435,19 @@ function renderShipmentsTable() {
       const id = btn.getAttribute('data-view-ship');
       const item = cachedShipments.find((s) => s.trackingNumber === id);
       if (item) openDetailModal(item);
+    });
+  });
+
+  shipmentsBody.querySelectorAll('[data-pay-code]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openPayModal(btn.getAttribute('data-pay-code') || '');
+    });
+  });
+
+  shipmentsBody.querySelectorAll('[data-view-inv]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const inv = cachedInvoices.find((i) => i.invoiceNumber === btn.getAttribute('data-view-inv'));
+      if (inv) openPortalInvoiceModal(inv);
     });
   });
 }
@@ -501,6 +582,10 @@ function renderPackagesTable() {
         .filter(Boolean)
         .join(' · ');
       const photoCount = Array.isArray(p.photos) ? p.photos.length : 0;
+      const inv = getActiveInvoiceForCode(p.packageCode);
+      const payAction = inv
+        ? `<button type="button" class="btn sm outline" data-view-inv="${esc(inv.invoiceNumber)}">${inv.status === 'Confirmed & Invoiced' ? 'Invoice' : 'Pending'}</button>`
+        : `<button type="button" class="btn sm" data-pay-code="${esc(p.packageCode)}">Pay Pickup</button>`;
       return `
       <tr>
         <td><strong>${esc(p.packageCode)}</strong></td>
@@ -510,7 +595,12 @@ function renderPackagesTable() {
         <td>${esc(dimWeight)}</td>
         <td><span class="status-text ${statusClass(p.status)}">${esc(p.status)}</span> (${esc(p.progress)}%)</td>
         <td>${photoCount > 0 ? `${photoCount} photo${photoCount > 1 ? 's' : ''}` : '—'}</td>
-        <td><button type="button" class="btn sm outline" data-view-pkg="${esc(p.packageCode)}">Details</button></td>
+        <td>
+          <div class="actions">
+            <button type="button" class="btn sm outline" data-view-pkg="${esc(p.packageCode)}">Details</button>
+            ${payAction}
+          </div>
+        </td>
       </tr>`;
     })
     .join('');
@@ -520,6 +610,19 @@ function renderPackagesTable() {
       const code = btn.getAttribute('data-view-pkg');
       const pkg = cachedPackages.find((p) => p.packageCode === code);
       if (pkg) openPackageModal(pkg);
+    });
+  });
+
+  packagesBody.querySelectorAll('[data-pay-code]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openPayModal(btn.getAttribute('data-pay-code') || '');
+    });
+  });
+
+  packagesBody.querySelectorAll('[data-view-inv]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const inv = cachedInvoices.find((i) => i.invoiceNumber === btn.getAttribute('data-view-inv'));
+      if (inv) openPortalInvoiceModal(inv);
     });
   });
 }
@@ -567,6 +670,14 @@ function renderNotifications() {
         } catch {
           // Non-blocking
         }
+      }
+      if (refCode.startsWith('INV-') || refCode.startsWith('SM-TEST-')) {
+        document.querySelector('[data-portal-tab="billing"]')?.click();
+        const foundInv = cachedInvoices.find(
+          (i) => i.invoiceNumber === refCode || i.paymentReference === refCode
+        );
+        if (foundInv) openPortalInvoiceModal(foundInv);
+        return;
       }
       const pkg = cachedPackages.find((p) => p.packageCode === refCode);
       if (pkg) {
@@ -737,11 +848,291 @@ document.getElementById('prealert-form')?.addEventListener('submit', async (e) =
   }
 });
 
+function renderBillingTab() {
+  if (unpaidBody) {
+    const payable = getPayableItems();
+    if (payable.length === 0) {
+      unpaidBody.innerHTML =
+        '<tr><td colspan="6" style="text-align:center;color:var(--muted)">All current shipments and packages already have active or confirmed pickup payments.</td></tr>';
+    } else {
+      unpaidBody.innerHTML = payable
+        .map(
+          (item) => `
+          <tr>
+            <td><strong>${esc(item.code)}</strong></td>
+            <td>${esc(item.type === 'shipment' ? 'Shipment' : 'Package')}</td>
+            <td>${esc(item.description)}</td>
+            <td>${item.weightKg > 0 ? `${esc(item.weightKg)} kg` : 'Std.'}</td>
+            <td><strong>${esc(formatMoneyCents(item.feeCents, item.currency))}</strong></td>
+            <td><button type="button" class="btn sm" data-pay-item="${esc(item.code)}">Pay Now</button></td>
+          </tr>`
+        )
+        .join('');
+
+      unpaidBody.querySelectorAll('[data-pay-item]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          openPayModal(btn.getAttribute('data-pay-item') || '');
+        });
+      });
+    }
+  }
+
+  if (invoicesBody) {
+    if (cachedInvoices.length === 0) {
+      invoicesBody.innerHTML =
+        '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No pickup payments or invoices yet. Use "Pay for Pickup" above when coming for your goods.</td></tr>';
+    } else {
+      invoicesBody.innerHTML = cachedInvoices
+        .map((inv) => {
+          const itemsLabel = Array.isArray(inv.itemCodes) ? inv.itemCodes.join(', ') : '';
+          return `
+          <tr>
+            <td><strong>${esc(inv.invoiceNumber)}</strong></td>
+            <td><code>${esc(inv.paymentReference)}</code></td>
+            <td>${esc(itemsLabel)}</td>
+            <td>${esc(inv.paymentMethod)}</td>
+            <td><strong>${esc(formatMoneyCents(inv.totalCents, inv.currency))}</strong></td>
+            <td><span class="status-text ${statusClass(inv.status)}">${esc(inv.status)}</span></td>
+            <td>
+              <button type="button" class="btn sm outline" data-open-inv="${esc(inv.invoiceNumber)}">
+                ${inv.status === 'Confirmed & Invoiced' ? 'View / Print' : 'Receipt'}
+              </button>
+            </td>
+          </tr>`;
+        })
+        .join('');
+
+      invoicesBody.querySelectorAll('[data-open-inv]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const found = cachedInvoices.find((i) => i.invoiceNumber === btn.getAttribute('data-open-inv'));
+          if (found) openPortalInvoiceModal(found);
+        });
+      });
+    }
+  }
+}
+
+function updatePaySummary() {
+  if (!payItemsListEl) return;
+  const checked = Array.from(payItemsListEl.querySelectorAll('input[type="checkbox"]:checked'));
+  let subtotal = 0;
+  let currency = 'GHS';
+  checked.forEach((cb, idx) => {
+    subtotal += Number(cb.getAttribute('data-fee-cents')) || 0;
+    if (idx === 0) currency = cb.getAttribute('data-currency') || 'GHS';
+  });
+  const fee = computeServiceFeeCents(subtotal);
+  const total = subtotal + fee;
+  const subEl = document.getElementById('pay-subtotal-val');
+  const feeEl = document.getElementById('pay-fee-val');
+  const totEl = document.getElementById('pay-total-val');
+  if (subEl) subEl.textContent = formatMoneyCents(subtotal, currency);
+  if (feeEl) feeEl.textContent = formatMoneyCents(fee, currency);
+  if (totEl) totEl.textContent = formatMoneyCents(total, currency);
+}
+
+function openPayModal(preselectCode = '') {
+  const payable = getPayableItems();
+  if (payable.length === 0) {
+    document.querySelector('[data-portal-tab="billing"]')?.click();
+    showMessage(portalMsg, 'All your shipments and packages already have active or confirmed payments.', 'ok');
+    return;
+  }
+
+  const targetUpper = String(preselectCode || '').trim().toUpperCase();
+  if (payItemsListEl) {
+    payItemsListEl.innerHTML = payable
+      .map((item, idx) => {
+        const shouldCheck = targetUpper ? item.code === targetUpper : idx === 0;
+        return `
+        <label class="pickup-item-row">
+          <input type="checkbox" value="${esc(item.code)}" data-type="${esc(item.type)}" data-fee-cents="${esc(item.feeCents)}" data-currency="${esc(item.currency)}" ${shouldCheck ? 'checked' : ''}>
+          <div class="pickup-item-main">
+            <div><strong>${esc(item.code)}</strong> &middot; <span style="font-size:12.5px;color:var(--muted)">${esc(item.type === 'shipment' ? 'Freight Shipment' : 'Warehouse Parcel')} (${esc(item.status)})</span></div>
+            <div style="font-size:13px;color:var(--muted);margin-top:2px">${esc(item.description)}</div>
+          </div>
+          <div class="pickup-item-fee">${esc(formatMoneyCents(item.feeCents, item.currency))}</div>
+        </label>`;
+      })
+      .join('');
+
+    payItemsListEl.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+      cb.addEventListener('change', updatePaySummary);
+    });
+  }
+
+  const phoneInput = document.getElementById('pay-phone');
+  if (phoneInput && !phoneInput.value && activeProfile?.phone) {
+    phoneInput.value = activeProfile.phone;
+  }
+
+  updatePaySummary();
+  payModal?.classList.add('open');
+}
+
+function buildInvoiceSheetHtml(inv) {
+  const isConfirmed = inv.status === 'Confirmed & Invoiced';
+  const isRejected = inv.status === 'Rejected';
+  const stampCls = isConfirmed ? 'ok' : isRejected ? 'err' : 'warn';
+  const docLabel = isConfirmed ? 'Official Payment Receipt &amp; Invoice' : 'Pickup Payment Receipt (Pending Confirmation)';
+  const items = Array.isArray(inv.lineItems) ? inv.lineItems : [];
+  const rowsHtml = items
+    .map(
+      (item, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td><strong>${esc(item.code)}</strong><div style="font-size:12px;color:var(--muted)">${esc(item.itemType === 'shipment' ? 'Freight Shipment' : 'Warehouse Parcel')}${item.weightKg > 0 ? ` · ${esc(item.weightKg)} kg` : ''}</div></td>
+        <td>${esc(item.description)}</td>
+        <td><strong>${esc(formatMoneyCents(item.amountCents, inv.currency))}</strong></td>
+      </tr>`
+    )
+    .join('');
+
+  return `
+    <div class="inv-header">
+      <div>
+        <div class="inv-brand-row">
+          <svg width="34" height="34" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19" fill="#0b1f4b"/><path d="M9 28c6-10 15-15 27-16" fill="none" stroke="#ff6a13" stroke-width="4.2" stroke-linecap="round"/><path d="M29 7l9 5-7 8" fill="none" stroke="#ff6a13" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 33c7-4 14-5 21-4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity=".85"/></svg>
+          <div>
+            <strong style="font-size:18px;color:var(--navy);display:block;line-height:1.1">SwiftMove Logistics</strong>
+            <span style="font-size:12px;color:var(--muted)">Global Freight &amp; Pickup Operations</span>
+          </div>
+        </div>
+        <div style="font-size:12.5px;color:var(--muted)">quotes@swiftmovelogistics.com &middot; +1 (555) 010-0199</div>
+      </div>
+      <div class="inv-title-block">
+        <div class="inv-doc-label">${docLabel}</div>
+        <div class="inv-number">${esc(inv.invoiceNumber)}</div>
+        <span class="inv-stamp ${stampCls}">${esc(inv.status)}</span>
+      </div>
+    </div>
+
+    <div class="inv-meta-grid">
+      <div class="inv-meta-card">
+        <h4>Billed To</h4>
+        <div><strong>${esc(inv.customerName)}</strong> (${esc(inv.customerCode || 'Customer')})</div>
+        <div>${esc(inv.customerEmail)}</div>
+        ${inv.customerPhone ? `<div>WhatsApp / Tel: ${esc(inv.customerPhone)}</div>` : ''}
+      </div>
+      <div class="inv-meta-card">
+        <h4>Settlement &amp; Pickup Details</h4>
+        <div><strong>Payment Ref:</strong> ${esc(inv.paymentReference)} <span class="test-mode-tag" style="margin-left:4px">${inv.paymentProvider === 'paystack' ? 'Paystack' : 'Test Mode'}</span></div>
+        <div><strong>Method:</strong> ${esc(inv.paymentMethod)}</div>
+        <div><strong>Pickup Window:</strong> ${esc(inv.pickupSchedule || 'At Pickup Desk')}</div>
+        <div><strong>Issued:</strong> ${esc(formatTimestamp(inv.confirmedAt || inv.paidAt || inv.createdAt))}</div>
+        ${inv.confirmedBy ? `<div><strong>Confirmed By:</strong> ${esc(inv.confirmedBy)}</div>` : ''}
+      </div>
+    </div>
+
+    <table class="inv-table">
+      <thead>
+        <tr>
+          <th style="width:36px">#</th>
+          <th>Reference</th>
+          <th>Cargo / Handling Description</th>
+          <th>Amount</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+
+    <div class="inv-totals-wrap">
+      <div class="inv-totals">
+        <div class="inv-totals-row"><span>Subtotal</span><span>${esc(formatMoneyCents(inv.subtotalCents, inv.currency))}</span></div>
+        <div class="inv-totals-row"><span>Processing Fee (1.5%)</span><span>${esc(formatMoneyCents(inv.serviceFeeCents, inv.currency))}</span></div>
+        <div class="inv-totals-grand"><span>${isConfirmed ? 'Total Paid' : 'Total Submitted'}</span><span>${esc(formatMoneyCents(inv.totalCents, inv.currency))}</span></div>
+      </div>
+    </div>
+
+    ${inv.pickupNotes ? `<p class="fine" style="margin:14px 0 0"><strong>Pickup Notes:</strong> ${esc(inv.pickupNotes)}</p>` : ''}
+
+    <div class="inv-footer-note">
+      <span>Present this invoice &amp; ID at the SwiftMove pickup desk for cargo release.</span>
+      <span>Powered by Kay Dev Solutions</span>
+    </div>
+  `;
+}
+
+function openPortalInvoiceModal(inv) {
+  if (!invoiceModal || !invoiceSheetEl) return;
+  const titleEl = document.getElementById('portal-inv-modal-title');
+  if (titleEl) titleEl.textContent = `Invoice ${inv.invoiceNumber}`;
+  invoiceSheetEl.innerHTML = buildInvoiceSheetHtml(inv);
+  invoiceModal.classList.add('open');
+}
+
+function printInvoiceFromModal(modalEl) {
+  if (!modalEl) return;
+  document.body.classList.add('sm-printing-invoice');
+  modalEl.classList.add('printing-target');
+  const cleanup = () => {
+    document.body.classList.remove('sm-printing-invoice');
+    modalEl.classList.remove('printing-target');
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  window.print();
+  setTimeout(cleanup, 1200);
+}
+
+document.getElementById('open-pay-modal-btn')?.addEventListener('click', () => openPayModal());
+document.getElementById('billing-pay-btn')?.addEventListener('click', () => openPayModal());
+document.getElementById('billing-refresh-btn')?.addEventListener('click', loadDashboardData);
+document.getElementById('close-pay-modal')?.addEventListener('click', () => payModal?.classList.remove('open'));
+payModal?.addEventListener('click', (e) => {
+  if (e.target === payModal) payModal.classList.remove('open');
+});
+document.getElementById('close-invoice-modal')?.addEventListener('click', () => invoiceModal?.classList.remove('open'));
+invoiceModal?.addEventListener('click', (e) => {
+  if (e.target === invoiceModal) invoiceModal.classList.remove('open');
+});
+document.getElementById('portal-print-invoice-btn')?.addEventListener('click', () => printInvoiceFromModal(invoiceModal));
+
+document.getElementById('pickup-pay-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!payItemsListEl) return;
+  const checked = Array.from(payItemsListEl.querySelectorAll('input[type="checkbox"]:checked'));
+  if (checked.length === 0) {
+    showMessage(portalMsg, 'Please select at least one package or shipment to pay for.', 'err');
+    return;
+  }
+  const btn = document.getElementById('submit-pay-btn');
+  if (btn) btn.disabled = true;
+  showMessage(portalMsg, '');
+  try {
+    const invoice = await submitCustomerPickupPayment({
+      items: checked.map((cb) => ({
+        type: cb.getAttribute('data-type') === 'shipment' ? 'shipment' : 'package',
+        code: cb.value,
+      })),
+      paymentMethod: document.getElementById('pay-method').value,
+      customerPhone: document.getElementById('pay-phone').value,
+      pickupSchedule: document.getElementById('pay-schedule').value,
+      pickupNotes: document.getElementById('pay-notes').value,
+    });
+    payModal?.classList.remove('open');
+    showMessage(
+      portalMsg,
+      `Test payment ${invoice.paymentReference} submitted! Admin has been notified to confirm and issue Invoice ${invoice.invoiceNumber}.`,
+      'ok'
+    );
+    await loadDashboardData();
+    document.querySelector('[data-portal-tab="billing"]')?.click();
+    openPortalInvoiceModal(invoice);
+  } catch (err) {
+    showMessage(portalMsg, err?.message || 'Unable to submit pickup payment.', 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     reqModal?.classList.remove('open');
     prealertModal?.classList.remove('open');
     detailModal?.classList.remove('open');
+    payModal?.classList.remove('open');
+    invoiceModal?.classList.remove('open');
   }
 });
 
@@ -819,7 +1210,7 @@ async function loadDashboardData() {
     customerCodeEl.textContent = generateCustomerCode(uid);
   }
   try {
-    const [profile, shipments, quotes, warehouses, packages, notifications, isAdminClient] = await Promise.all([
+    const [profile, shipments, quotes, warehouses, packages, notifications, invoices, isAdminClient] = await Promise.all([
       ensureCustomerProfile(activeUser).catch(() => ({
         uid,
         customerCode: uid ? generateCustomerCode(uid) : 'SM-GUEST',
@@ -835,6 +1226,7 @@ async function loadDashboardData() {
       listActiveWarehouses().catch(() => []),
       listCustomerPackages(uid).catch(() => []),
       listCustomerNotifications(uid).catch(() => []),
+      listCustomerInvoices().catch(() => []),
       checkIsAdmin(activeUser).catch(() => false),
     ]);
     const isAdmin = isAdminClient ? await verifyAdminViaApi().catch(() => false) : false;
@@ -845,6 +1237,7 @@ async function loadDashboardData() {
     cachedWarehouses = warehouses;
     cachedPackages = packages;
     cachedNotifications = notifications;
+    cachedInvoices = invoices;
 
     if (adminJumpBtn) adminJumpBtn.hidden = !isAdmin;
 
@@ -877,6 +1270,7 @@ async function loadDashboardData() {
     renderWarehouseCards();
     renderPackagesTable();
     renderShipmentsTable();
+    renderBillingTab();
     renderQuotesTable();
   } catch (err) {
     showMessage(portalMsg, err?.message || 'Unable to load portal data. Please refresh.', 'err');

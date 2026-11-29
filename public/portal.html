@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/styles.css?v=20261129e">
+<link rel="stylesheet" href="/styles.css?v=20261129f">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -110,6 +110,7 @@
           </div>
           <div class="actions">
             <button type="button" id="portal-sound-toggle" class="btn sm outline" aria-pressed="true">Sound Alerts: On</button>
+            <button type="button" id="open-pay-modal-btn" class="btn sm outline">Pay for Pickup</button>
             <button type="button" id="open-prealert-modal-btn" class="btn sm outline">+ Expect Package</button>
             <button type="button" id="open-req-modal-btn" class="btn sm">+ Request Shipment</button>
             <button type="button" id="logout-btn" class="btn sm outline">Sign Out</button>
@@ -135,6 +136,7 @@
           <button type="button" class="dash-tab on" data-portal-tab="shipments">My Shipments</button>
           <button type="button" class="dash-tab" data-portal-tab="warehouse">Personal Warehouse</button>
           <button type="button" class="dash-tab" data-portal-tab="packages">Incoming Packages</button>
+          <button type="button" class="dash-tab" data-portal-tab="billing">Payments &amp; Invoices</button>
           <button type="button" class="dash-tab" data-portal-tab="quotes">My Quote Requests</button>
           <button type="button" class="dash-tab" data-portal-tab="profile">Profile Settings</button>
         </div>
@@ -234,6 +236,60 @@
               </thead>
               <tbody id="portal-packages-body">
                 <tr><td colspan="8" style="text-align:center;color:var(--muted)">Loading packages...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Pickup Payments & Invoices -->
+        <div id="tab-billing" hidden>
+          <div class="test-mode-note" style="margin-bottom:16px">
+            <div>
+              <span class="test-mode-tag">Test Mode Active</span>
+              <strong style="margin-left:8px;color:var(--navy)">Paystack-Ready Pickup Settlement</strong>
+              <div class="fine" style="margin:4px 0 0">Pay for your goods before arriving for pickup. Payments are logged in Test Mode until an administrator confirms and issues your official printable invoice.</div>
+            </div>
+            <button type="button" id="billing-pay-btn" class="btn sm">+ Pay for Pickup Items</button>
+          </div>
+
+          <h3 style="margin:0 0 10px;color:var(--navy)">Items Ready / Eligible for Pickup Payment</h3>
+          <div class="table-wrap" style="margin-bottom:24px">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Reference</th>
+                  <th>Type</th>
+                  <th>Description / Route</th>
+                  <th>Weight</th>
+                  <th>Assessed Fee</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="portal-unpaid-body">
+                <tr><td colspan="6" style="text-align:center;color:var(--muted)">Loading payable items...</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="dash-head" style="margin-bottom:10px">
+            <h3 style="margin:0;color:var(--navy)">Payment History &amp; Official Invoices</h3>
+            <button type="button" id="billing-refresh-btn" class="btn sm outline">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Invoice #</th>
+                  <th>Payment Ref</th>
+                  <th>Items</th>
+                  <th>Method</th>
+                  <th>Total Paid</th>
+                  <th>Status</th>
+                  <th>Invoice</th>
+                </tr>
+              </thead>
+              <tbody id="portal-invoices-body">
+                <tr><td colspan="7" style="text-align:center;color:var(--muted)">No pickup payments recorded yet.</td></tr>
               </tbody>
             </table>
           </div>
@@ -393,9 +449,76 @@
   </div>
 </div>
 
+<!-- Pay for Pickup (Test Mode) Modal -->
+<div id="pay-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pay-modal-title">
+  <div class="modal-panel" style="max-width:680px">
+    <div class="modal-head">
+      <div>
+        <h3 id="pay-modal-title">Pay for Pickup Items</h3>
+        <span class="fine" style="margin:0">Test Mode · Admin confirms &amp; issues clean invoice</span>
+      </div>
+      <button type="button" class="btn sm outline" id="close-pay-modal">Close</button>
+    </div>
+    <form id="pickup-pay-form" class="form-grid">
+      <div class="full">
+        <label>Select packages or shipments to pay for</label>
+        <div id="pay-items-list" class="pickup-item-list"></div>
+      </div>
+      <div>
+        <label for="pay-method">Payment method</label>
+        <select id="pay-method" required>
+          <option value="Mobile Money (MTN / Telecel · Test Mode)">Mobile Money (MTN / Telecel · Test Mode)</option>
+          <option value="Debit / Credit Card (Test Mode)">Debit / Credit Card (Test Mode)</option>
+          <option value="Bank Transfer (Test Mode)">Bank Transfer (Test Mode)</option>
+          <option value="Cash at Pickup Counter (Pre-Logged)">Cash at Pickup Counter (Pre-Logged)</option>
+        </select>
+      </div>
+      <div>
+        <label for="pay-phone">WhatsApp / contact phone</label>
+        <input id="pay-phone" type="tel" required minlength="6" maxlength="40" placeholder="+233 24 000 0000">
+      </div>
+      <div>
+        <label for="pay-schedule">Pickup schedule window</label>
+        <select id="pay-schedule" required>
+          <option value="Today · Same-Day Pickup">Today · Same-Day Pickup</option>
+          <option value="Tomorrow Morning (9:00 AM – 12:00 PM)">Tomorrow Morning (9:00 AM – 12:00 PM)</option>
+          <option value="Tomorrow Afternoon (12:00 PM – 4:00 PM)">Tomorrow Afternoon (12:00 PM – 4:00 PM)</option>
+          <option value="This Week (Flexible Desk Pickup)">This Week (Flexible Desk Pickup)</option>
+        </select>
+      </div>
+      <div>
+        <label for="pay-notes">Pickup note / collector name (optional)</label>
+        <input id="pay-notes" maxlength="300" placeholder="e.g. Self pickup or rider name">
+      </div>
+      <div class="full billing-summary-box">
+        <div class="billing-summary-row"><span>Items subtotal</span><strong id="pay-subtotal-val">GHS 0.00</strong></div>
+        <div class="billing-summary-row"><span>Processing fee (1.5%)</span><strong id="pay-fee-val">GHS 0.00</strong></div>
+        <div class="billing-summary-total"><span>Total due (Test Mode)</span><span id="pay-total-val">GHS 0.00</span></div>
+      </div>
+      <div class="full actions" style="justify-content:flex-end">
+        <button type="submit" id="submit-pay-btn" class="btn">Complete Test Payment &amp; Request Invoice</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Customer Printable Invoice Modal -->
+<div id="invoice-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="portal-inv-modal-title">
+  <div class="modal-panel" style="max-width:780px">
+    <div class="modal-head">
+      <h3 id="portal-inv-modal-title">Pickup Invoice</h3>
+      <div class="actions">
+        <button type="button" class="btn sm" id="portal-print-invoice-btn">Print Invoice</button>
+        <button type="button" class="btn sm outline" id="close-invoice-modal">Close</button>
+      </div>
+    </div>
+    <div id="portal-invoice-sheet" class="invoice-sheet"></div>
+  </div>
+</div>
+
 <footer><div class="w footer-grid"><div class="footer-col"><strong style="color:#fff;font-size:18px;display:block;margin-bottom:8px">SwiftMove Logistics</strong><p style="margin:0 0 12px;color:#b9c7e4;max-width:34ch">International ocean, air, road, warehousing, and customs logistics built on clear pricing and live visibility.</p><p style="margin:0;color:#93a6ce;font-size:13.5px">quotes@swiftmovelogistics.com &middot; +1 (555) 010-0199</p></div><div class="footer-col"><h4>Services</h4><a href="/air">Air Freight</a><a href="/ocean">Ocean Freight</a><a href="/road">Road Transport</a><a href="/warehousing">Warehousing</a><a href="/customs">Customs Clearance</a><a href="/door-to-door">Door-to-Door Delivery</a></div><div class="footer-col"><h4>Company</h4><a href="/about">About Us</a><a href="/industries">Industries We Serve</a><a href="/network">Global Network</a><a href="/faqs">FAQs</a><a href="/contact">Contact Us</a></div><div class="footer-col"><h4>Platform</h4><a href="/tracking">Track a Shipment</a><a href="/portal">Customer Portal</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></div></div><div class="w footer-legal"><span>&copy; 2026 SwiftMove Logistics. All rights reserved. &middot; Powered by Kay Dev Solutions</span><span><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></span></div></footer>
 <a class="fab wa" href="https://wa.me/15550100199?text=Hello%20SwiftMove%2C%20I%20need%20help%20with%20a%20shipment." target="_blank" rel="noopener">WhatsApp us</a>
-<script src="/app.js?v=20261129e"></script>
-<script type="module" src="/portal.js?v=20261129e"></script>
+<script src="/app.js?v=20261129f"></script>
+<script type="module" src="/portal.js?v=20261129f"></script>
 </body>
 </html>

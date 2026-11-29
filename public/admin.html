@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/styles.css?v=20261129e">
+<link rel="stylesheet" href="/styles.css?v=20261129f">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -104,6 +104,7 @@
           <button type="button" class="dash-tab on" data-admin-tab="shipments">Shipments &amp; Tracking</button>
           <button type="button" class="dash-tab" data-admin-tab="warehouses">Warehouses</button>
           <button type="button" class="dash-tab" data-admin-tab="packages">Package Receiving</button>
+          <button type="button" class="dash-tab" data-admin-tab="billing">Payments &amp; Invoices <span id="adm-pending-pay-badge" class="tab-badge" hidden>0</span></button>
           <button type="button" class="dash-tab" data-admin-tab="quotes">Quote Requests</button>
           <button type="button" class="dash-tab" data-admin-tab="customers">Customers</button>
           <button type="button" class="dash-tab" data-admin-tab="cms">Website Content</button>
@@ -226,6 +227,50 @@
               </thead>
               <tbody id="adm-packages-body">
                 <tr><td colspan="9" style="text-align:center;color:var(--muted)">Loading packages...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Payments & Invoices -->
+        <div id="adm-tab-billing" hidden>
+          <div class="test-mode-note" style="margin-bottom:16px">
+            <div>
+              <span class="test-mode-tag">Test Mode · Paystack Ready</span>
+              <strong style="margin-left:8px;color:var(--navy)">Pickup Payment Confirmation &amp; Clean Invoice Desk</strong>
+              <div class="fine" style="margin:4px 0 0">Confirm customer pickup payments to generate official invoices automatically, print receipts at the desk, or send them directly to customers on WhatsApp.</div>
+            </div>
+            <button type="button" id="new-invoice-btn" class="btn sm">+ Create Counter Invoice</button>
+          </div>
+
+          <div class="dash-head" style="margin-bottom:14px">
+            <div class="fld" style="max-width:520px;width:100%">
+              <input id="adm-inv-search" type="search" placeholder="Search INV #, ref, customer, PKG/SM code..." aria-label="Search invoices">
+              <select id="adm-inv-filter" style="max-width:230px" aria-label="Filter invoice status">
+                <option value="">All invoice statuses</option>
+                <option value="Pending Admin Confirmation">Pending Admin Confirmation</option>
+                <option value="Confirmed & Invoiced">Confirmed &amp; Invoiced</option>
+                <option value="Rejected">Rejected</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Invoice #</th>
+                  <th>Payment Ref</th>
+                  <th>Customer</th>
+                  <th>Items</th>
+                  <th>Total</th>
+                  <th>Method / Pickup</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adm-invoices-body">
+                <tr><td colspan="8" style="text-align:center;color:var(--muted)">Loading pickup payments &amp; invoices...</td></tr>
               </tbody>
             </table>
           </div>
@@ -423,6 +468,17 @@
         <input id="sh-carrier" maxlength="120">
       </div>
       <div>
+        <label for="sh-fee">Pickup / clearance fee (optional)</label>
+        <input id="sh-fee" type="number" min="0" max="1000000" step="0.01" placeholder="e.g. 450.00">
+      </div>
+      <div>
+        <label for="sh-fee-currency">Fee currency</label>
+        <select id="sh-fee-currency">
+          <option value="GHS">GHS</option>
+          <option value="USD">USD</option>
+        </select>
+      </div>
+      <div class="full">
         <label for="sh-cargo">Cargo description</label>
         <input id="sh-cargo" maxlength="500">
       </div>
@@ -613,6 +669,17 @@
         <label for="pk-dimensions">Dimensions (L x W x H)</label>
         <input id="pk-dimensions" maxlength="80" placeholder="e.g. 45 x 32 x 24 cm">
       </div>
+      <div>
+        <label for="pk-fee">Pickup / clearance fee (optional)</label>
+        <input id="pk-fee" type="number" min="0" max="1000000" step="0.01" placeholder="Auto-calculated if 0">
+      </div>
+      <div>
+        <label for="pk-fee-currency">Fee currency</label>
+        <select id="pk-fee-currency">
+          <option value="GHS">GHS</option>
+          <option value="USD">USD</option>
+        </select>
+      </div>
       <div class="full">
         <label for="pk-description">Package / Product description</label>
         <input id="pk-description" required minlength="2" maxlength="500" placeholder="Carton contents, item count, condition">
@@ -643,9 +710,107 @@
   </div>
 </div>
 
+<!-- Admin Create Counter Invoice Modal -->
+<div id="create-invoice-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ci-modal-title">
+  <div class="modal-panel" style="max-width:680px">
+    <div class="modal-head">
+      <h3 id="ci-modal-title">Create Pickup / Counter Invoice</h3>
+      <button type="button" class="btn sm outline" id="close-ci-modal">Close</button>
+    </div>
+    <form id="create-invoice-form" class="form-grid">
+      <div class="full">
+        <label for="ci-customer-select">Select registered customer</label>
+        <select id="ci-customer-select" required>
+          <option value="">Choose customer...</option>
+        </select>
+      </div>
+      <div>
+        <label for="ci-item-code">Package or shipment code</label>
+        <input id="ci-item-code" required maxlength="40" placeholder="e.g. PKG-782190 or SM-204817">
+      </div>
+      <div>
+        <label for="ci-phone">Customer WhatsApp / phone</label>
+        <input id="ci-phone" type="tel" maxlength="40" placeholder="+233 24 000 0000">
+      </div>
+      <div>
+        <label for="ci-currency">Currency</label>
+        <select id="ci-currency">
+          <option value="GHS">GHS</option>
+          <option value="USD">USD</option>
+        </select>
+      </div>
+      <div>
+        <label for="ci-amount">Base pickup / clearance amount</label>
+        <input id="ci-amount" type="number" min="1" max="1000000" step="0.01" required placeholder="450.00">
+      </div>
+      <div class="full">
+        <label for="ci-description">Item / service description</label>
+        <input id="ci-description" required minlength="3" maxlength="220" placeholder="e.g. Cargo clearance &amp; pickup release">
+      </div>
+      <div>
+        <label for="ci-method">Payment method</label>
+        <select id="ci-method">
+          <option value="Test Mode / Counter Desk">Test Mode / Counter Desk</option>
+          <option value="Mobile Money (MTN / Telecel · Test Mode)">Mobile Money (MTN / Telecel · Test Mode)</option>
+          <option value="Cash at Pickup Counter">Cash at Pickup Counter</option>
+          <option value="Bank Transfer">Bank Transfer</option>
+        </select>
+      </div>
+      <div>
+        <label for="ci-schedule">Pickup schedule</label>
+        <input id="ci-schedule" maxlength="120" value="Ready for Immediate Pickup">
+      </div>
+      <div class="full" style="display:flex;align-items:center;gap:10px">
+        <input id="ci-include-fee" type="checkbox" style="width:auto">
+        <label for="ci-include-fee" style="margin:0">Include 1.5% processing fee</label>
+      </div>
+      <div class="full" style="display:flex;align-items:center;gap:10px">
+        <input id="ci-confirm-now" type="checkbox" checked style="width:auto">
+        <label for="ci-confirm-now" style="margin:0">Confirm payment &amp; mark official invoice as Paid immediately</label>
+      </div>
+      <div class="full actions" style="justify-content:flex-end">
+        <button type="submit" id="save-ci-btn" class="btn">Generate Official Invoice</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Admin Printable / WhatsApp Invoice Modal -->
+<div id="admin-invoice-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="adm-inv-modal-title">
+  <div class="modal-panel" style="max-width:820px">
+    <div class="modal-head">
+      <h3 id="adm-inv-modal-title">Invoice Preview</h3>
+      <button type="button" class="btn sm outline" id="close-adm-inv-modal">Close</button>
+    </div>
+
+    <div class="invoice-toolbar">
+      <div class="actions">
+        <button type="button" class="btn sm" id="adm-inv-confirm-btn" hidden>Confirm &amp; Issue Invoice</button>
+        <button type="button" class="btn sm outline" id="adm-inv-print-btn">Print Invoice</button>
+        <button type="button" class="btn sm outline" id="adm-inv-copy-btn">Copy Text</button>
+        <button type="button" class="btn sm danger" id="adm-inv-reject-btn" hidden>Reject Payment</button>
+      </div>
+      <div class="wa-inline-group">
+        <input id="adm-wa-phone" type="tel" aria-label="Customer WhatsApp number" placeholder="WhatsApp phone (e.g. +23324...)">
+        <a id="adm-wa-send-link" class="btn sm wa-send" href="https://wa.me/" target="_blank" rel="noopener noreferrer">Send via WhatsApp</a>
+      </div>
+    </div>
+
+    <div id="adm-inv-reject-box" class="card" hidden style="margin-bottom:14px;padding:14px;background:var(--err-bg);border-color:#fecaca">
+      <label for="adm-inv-reject-reason" style="color:var(--err-ink)">Reason for rejecting payment</label>
+      <div class="fld" style="max-width:100%">
+        <input id="adm-inv-reject-reason" maxlength="250" value="Payment reference could not be verified. Please re-submit.">
+        <button type="button" id="adm-inv-reject-confirm" class="btn sm danger">Confirm Reject</button>
+      </div>
+    </div>
+
+    <div id="admin-invoice-sheet" class="invoice-sheet"></div>
+  </div>
+</div>
+
 <footer><div class="w footer-grid"><div class="footer-col"><strong style="color:#fff;font-size:18px;display:block;margin-bottom:8px">SwiftMove Logistics</strong><p style="margin:0 0 12px;color:#b9c7e4;max-width:34ch">International ocean, air, road, warehousing, and customs logistics built on clear pricing and live visibility.</p><p style="margin:0;color:#93a6ce;font-size:13.5px">quotes@swiftmovelogistics.com &middot; +1 (555) 010-0199</p></div><div class="footer-col"><h4>Services</h4><a href="/air">Air Freight</a><a href="/ocean">Ocean Freight</a><a href="/road">Road Transport</a><a href="/warehousing">Warehousing</a><a href="/customs">Customs Clearance</a><a href="/door-to-door">Door-to-Door Delivery</a></div><div class="footer-col"><h4>Company</h4><a href="/about">About Us</a><a href="/industries">Industries We Serve</a><a href="/network">Global Network</a><a href="/faqs">FAQs</a><a href="/contact">Contact Us</a></div><div class="footer-col"><h4>Platform</h4><a href="/tracking">Track a Shipment</a><a href="/portal">Customer Portal</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></div></div><div class="w footer-legal"><span>&copy; 2026 SwiftMove Logistics. All rights reserved. &middot; Powered by Kay Dev Solutions</span><span><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a></span></div></footer>
 <a class="fab wa" href="https://wa.me/15550100199?text=Hello%20SwiftMove%2C%20I%20need%20help%20with%20a%20shipment." target="_blank" rel="noopener">WhatsApp us</a>
-<script src="/app.js?v=20261129e"></script>
-<script type="module" src="/admin.js?v=20261129e"></script>
+<script src="/app.js?v=20261129f"></script>
+<script type="module" src="/admin.js?v=20261129f"></script>
 </body>
 </html>
