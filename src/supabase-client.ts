@@ -43,20 +43,31 @@ function normalizeAuthUser(raw: any, extras?: { requiresEmailConfirmation?: bool
 }
 
 export async function getSupabaseConfig(): Promise<{ url: string; anonKey: string }> {
-  if (cachedConfig) return cachedConfig;
+  if (cachedConfig && cachedConfig.url && cachedConfig.anonKey) {
+    return cachedConfig;
+  }
 
   let url = '';
   let anonKey = '';
 
-  // 1. Check frontend/build environment variables if available
-  if (typeof process !== 'undefined' && process.env) {
+  // 1. Check synchronous runtime config injected by /api/config?format=js
+  if (typeof window !== 'undefined' && (window as any).__SWIFTMOVE_CONFIG__) {
+    const winCfg = (window as any).__SWIFTMOVE_CONFIG__;
+    if (winCfg.supabaseUrl) url = String(winCfg.supabaseUrl);
+    if (winCfg.supabaseAnonKey) anonKey = String(winCfg.supabaseAnonKey);
+  }
+
+  // 2. Check frontend/build environment variables if available
+  if ((!url || !anonKey) && typeof process !== 'undefined' && process.env) {
     url =
+      url ||
       process.env.SUPABASE_URL ||
       process.env.VITE_SUPABASE_URL ||
       process.env.NEXT_PUBLIC_SUPABASE_URL ||
       process.env.SUPABASE_PROJECT_URL ||
       '';
     anonKey =
+      anonKey ||
       process.env.SUPABASE_ANON_KEY ||
       process.env.VITE_SUPABASE_ANON_KEY ||
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
@@ -64,30 +75,36 @@ export async function getSupabaseConfig(): Promise<{ url: string; anonKey: strin
       '';
   }
 
-  // 2. Fetch from backend /api/config endpoint
+  // Clean out any placeholder strings before deciding whether to fetch
+  if (url.includes('placeholder.supabase.co')) url = '';
+  if (anonKey === 'placeholder-key') anonKey = '';
+
+  // 3. Fetch from backend /api/config endpoint (with retry on transient startup/network error)
   if (!url || !anonKey) {
-    try {
-      const res = await fetch('/api/config', { cache: 'no-store' });
-      if (res.ok) {
-        const cfg = await res.json();
-        if (cfg.supabaseUrl) url = cfg.supabaseUrl;
-        if (cfg.supabaseAnonKey) anonKey = cfg.supabaseAnonKey;
+    for (let attempt = 0; attempt < 2 && (!url || !anonKey); attempt++) {
+      try {
+        const res = await fetch('/api/config', { cache: 'no-store', credentials: 'same-origin' });
+        if (res.ok) {
+          const cfg = await res.json();
+          if (cfg?.supabaseUrl) url = String(cfg.supabaseUrl);
+          if (cfg?.supabaseAnonKey) anonKey = String(cfg.supabaseAnonKey);
+        }
+      } catch (e) {
+        console.warn('Unable to retrieve config from /api/config:', e);
       }
-    } catch (e) {
-      console.warn('Unable to retrieve config from /api/config:', e);
+      if (url.includes('placeholder.supabase.co')) url = '';
+      if (anonKey === 'placeholder-key') anonKey = '';
+      if ((!url || !anonKey) && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
     }
   }
 
-  // Clean out any placeholder strings
-  if (url.includes('placeholder.supabase.co')) {
-    url = '';
+  const finalConfig = { url: url.trim(), anonKey: anonKey.trim() };
+  if (finalConfig.url && finalConfig.anonKey) {
+    cachedConfig = finalConfig;
   }
-  if (anonKey === 'placeholder-key') {
-    anonKey = '';
-  }
-
-  cachedConfig = { url: url.trim(), anonKey: anonKey.trim() };
-  return cachedConfig;
+  return finalConfig;
 }
 
 export async function getSupabase() {

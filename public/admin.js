@@ -8,7 +8,7 @@ import {
   verifyAdminViaApi,
   PACKAGE_STATUS_PROGRESS,
   formatTimestamp,
-} from '/supabase-client.js?v=20261128b';
+} from '/supabase-client.js?v=20261129a';
 
 const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 

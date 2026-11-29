@@ -29,6 +29,13 @@ export default function handler(req, res) {
   const supabaseAnonKey = rawKey === 'placeholder-key' ? '' : rawKey;
 
   res.setHeader('Cache-Control', 'no-store');
+  if (req.query?.format === 'js') {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    return res
+      .status(200)
+      .send(`window.__SWIFTMOVE_CONFIG__=${JSON.stringify({ supabaseUrl, supabaseAnonKey })};`);
+  }
+
   return res.status(200).json({
     ok: true,
     supabaseUrl,
