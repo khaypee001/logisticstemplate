@@ -2,7 +2,7 @@ import { eq, desc } from 'drizzle-orm';
 import { db, schema } from '../src/db/index.ts';
 import { verifySupabaseToken } from '../src/lib/supabase-admin.ts';
 
-const BOOTSTRAP_ADMIN_EMAIL = 'petarh225@gmail.com';
+const BOOTSTRAP_ADMIN_EMAILS = new Set(['petarh225@gmail.com', 'peterarnold370@gmail.com']);
 const BOOTSTRAP_ADMIN_UID = 'eQbKunwSRzLN16KK33PRQmMnqBD3';
 
 async function verifyAdminCaller(req) {
@@ -26,7 +26,7 @@ async function verifyAdminCaller(req) {
   const email = typeof claims.email === 'string' ? claims.email.toLowerCase() : '';
   const uid = claims.sub || claims.uid;
 
-  if (email === BOOTSTRAP_ADMIN_EMAIL || uid === BOOTSTRAP_ADMIN_UID) {
+  if (BOOTSTRAP_ADMIN_EMAILS.has(email) || uid === BOOTSTRAP_ADMIN_UID) {
     return { uid, email, idToken };
   }
 
@@ -63,6 +63,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         admin: true,
+        authorized: true,
         uid: adminUser.uid,
         email: adminUser.email,
         source: 'cloudsql',
