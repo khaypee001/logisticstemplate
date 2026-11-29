@@ -158,7 +158,7 @@ function friendlyAuthError(err) {
 document.getElementById('admin-google-btn')?.addEventListener('click', async () => {
   showMsg(adminAuthMsg, '');
   try {
-    await signInWithGoogle();
+    await signInWithGoogle(window.location.origin + '/admin');
   } catch (err) {
     showMsg(adminAuthMsg, friendlyAuthError(err), 'err');
   }

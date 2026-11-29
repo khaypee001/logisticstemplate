@@ -34,13 +34,15 @@ export async function subscribeAuth(cb: (user: User | null) => void): Promise<()
   };
 }
 
-export async function signInWithGoogle() {
+export async function signInWithGoogle(redirectTo = window.location.origin + window.location.pathname) {
   const sb = await getSupabase();
   const { data, error } = await sb.auth.signInWithOAuth({
     provider: 'google',
-    options: { redirectTo: window.location.origin + '/portal' }
+    options: { redirectTo }
   });
-  if (error) throw error;
+  if (error) {
+    throw new Error('Google Sign-In requires configuring the Google provider in your Supabase Dashboard (Authentication -> Providers). Please use email & password sign-in below.');
+  }
   return data;
 }
 
