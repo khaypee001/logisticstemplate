@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import fs from 'fs';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -8,6 +9,7 @@ import healthHandler from './api/health.js';
 import adminHandler from './api/admin.js';
 import portalHandler from './api/portal.js';
 import configHandler from './api/config.js';
+import { getSupabaseCredentials } from './src/lib/supabase-admin.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,6 +34,46 @@ app.use((req, res, next) => {
     return res.redirect(301, req.path.slice(0, -1) + query);
   }
   return next();
+});
+
+app.use(async (req, res, next) => {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || req.path.startsWith('/api/')) {
+    return next();
+  }
+  let rel = '';
+  if (req.path === '/') {
+    rel = 'index.html';
+  } else if (req.path.endsWith('.html')) {
+    rel = req.path.slice(1);
+  } else if (!path.extname(req.path)) {
+    rel = `${req.path.slice(1)}.html`;
+  }
+  if (!rel) return next();
+
+  const resolved = path.resolve(publicDir, rel);
+  if (!resolved.startsWith(publicDir + path.sep)) {
+    return next();
+  }
+
+  try {
+    const stat = await fs.promises.stat(resolved);
+    if (!stat.isFile()) return next();
+    const html = await fs.promises.readFile(resolved, 'utf8');
+    const creds = getSupabaseCredentials();
+    const safeConfig = JSON.stringify({
+      supabaseUrl: creds.url,
+      supabaseAnonKey: creds.anonKey,
+    }).replace(/</g, '\\u003c');
+    const output = html.replace(
+      /<\/head>/i,
+      `<script>window.__SWIFTMOVE_CONFIG__=${safeConfig};</script>\n</head>`
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.status(200).send(req.method === 'HEAD' ? undefined : output);
+  } catch {
+    return next();
+  }
 });
 
 app.use(

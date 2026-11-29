@@ -19,7 +19,7 @@ import {
   markAllNotificationsRead,
   generateCustomerCode,
   formatTimestamp,
-} from '/supabase-client.js?v=20261129a';
+} from '/supabase-client.js?v=20261129b';
 
 const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
