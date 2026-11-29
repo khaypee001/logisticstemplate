@@ -85,7 +85,7 @@ function showMessage(el, text, kind = 'ok') {
 function friendlyAuthError(err) {
   const code = err && err.code ? String(err.code) : '';
   if (code === 'auth/operation-not-allowed') {
-    return 'Email/Password sign-in is not enabled yet in Firebase Console (Authentication -> Sign-in method). Use "Continue with Google" or enable Email/Password.';
+    return 'Email/Password sign-in is not enabled yet in Supabase Auth settings. Use "Continue with Google" or enable Email provider.';
   }
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
     return 'Invalid email or password. Please check your credentials and try again.';
@@ -210,13 +210,18 @@ registerForm?.addEventListener('submit', async (e) => {
   const btn = registerForm.querySelector('button[type="submit"]');
   if (btn) btn.disabled = true;
   try {
-    await registerWithEmail({
+    const user = await registerWithEmail({
       displayName: document.getElementById('reg-name').value,
       company: document.getElementById('reg-company').value,
       phone: document.getElementById('reg-phone').value,
       email: document.getElementById('reg-email').value,
       password: document.getElementById('reg-password').value,
     });
+    if (user?.requiresEmailConfirmation) {
+      registerForm.reset();
+      tabBtnLogin?.click();
+      showMessage(authMsg, 'Account created! Please check your email inbox to confirm your address, then sign in.', 'ok');
+    }
   } catch (err) {
     showMessage(authMsg, friendlyAuthError(err), 'err');
   } finally {
@@ -787,14 +792,15 @@ document.getElementById('pkg-refresh-btn')?.addEventListener('click', loadDashbo
 
 async function loadDashboardData() {
   if (!activeUser) return;
-  if (customerCodeEl) {
-    customerCodeEl.textContent = generateCustomerCode(activeUser.uid);
+  const uid = activeUser.uid || activeUser.id;
+  if (customerCodeEl && uid) {
+    customerCodeEl.textContent = generateCustomerCode(uid);
   }
   try {
     const [profile, shipments, quotes, warehouses, packages, notifications, isAdminClient] = await Promise.all([
       ensureCustomerProfile(activeUser).catch(() => ({
-        uid: activeUser.uid,
-        customerCode: generateCustomerCode(activeUser.uid),
+        uid,
+        customerCode: uid ? generateCustomerCode(uid) : 'SM-GUEST',
         displayName: activeUser.displayName || activeUser.email?.split('@')[0] || 'Customer',
         email: activeUser.email || '',
         company: '',
@@ -802,11 +808,11 @@ async function loadDashboardData() {
         address: '',
         country: '',
       })),
-      listCustomerShipments(activeUser.uid).catch(() => []),
-      listCustomerQuotes(activeUser.uid).catch(() => []),
+      listCustomerShipments(uid).catch(() => []),
+      listCustomerQuotes(uid).catch(() => []),
       listActiveWarehouses().catch(() => []),
-      listCustomerPackages(activeUser.uid).catch(() => []),
-      listCustomerNotifications(activeUser.uid).catch(() => []),
+      listCustomerPackages(uid).catch(() => []),
+      listCustomerNotifications(uid).catch(() => []),
       checkIsAdmin(activeUser).catch(() => false),
     ]);
     const isAdmin = isAdminClient ? await verifyAdminViaApi().catch(() => false) : false;

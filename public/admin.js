@@ -143,7 +143,7 @@ function statusClass(status) {
 function friendlyAuthError(err) {
   const code = err && err.code ? String(err.code) : '';
   if (code === 'auth/operation-not-allowed') {
-    return 'Email/Password sign-in is not enabled yet in Firebase Console (Authentication -> Sign-in method). Use "Continue with Google" or enable Email/Password.';
+    return 'Email/Password sign-in is not enabled yet in Supabase Auth settings. Use "Continue with Google" or enable Email provider.';
   }
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
     return 'Invalid email or password.';

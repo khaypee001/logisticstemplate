@@ -1,8 +1,46 @@
 import { createClient, type User } from '@supabase/supabase-js';
 
+export interface AuthUser {
+  id: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  emailVerified: boolean;
+  user_metadata?: Record<string, any>;
+  requiresEmailConfirmation?: boolean;
+  [key: string]: any;
+}
+
 let cachedConfig: { url: string; anonKey: string } | null = null;
 let supabaseClient: any = null;
-const authListeners: Array<(user: User | null) => void> = [];
+const authListeners: Array<(user: AuthUser | null) => void> = [];
+
+function normalizeAuthUser(raw: any, extras?: { requiresEmailConfirmation?: boolean }): AuthUser | null {
+  if (!raw) return null;
+  const uid = String(raw.uid || raw.id || '');
+  if (!uid) return null;
+  const email = String(raw.email || '');
+  const displayName = String(
+    raw.displayName ||
+      raw.user_metadata?.full_name ||
+      raw.user_metadata?.name ||
+      (email ? email.split('@')[0] : 'Customer')
+  );
+  const emailVerified =
+    typeof raw.emailVerified === 'boolean'
+      ? raw.emailVerified
+      : Boolean(raw.email_confirmed_at || raw.confirmed_at);
+
+  return {
+    ...raw,
+    id: uid,
+    uid,
+    email,
+    displayName,
+    emailVerified,
+    ...(extras || {}),
+  };
+}
 
 export async function getSupabaseConfig(): Promise<{ url: string; anonKey: string }> {
   if (cachedConfig) return cachedConfig;
@@ -69,8 +107,44 @@ export async function getSupabase() {
   return supabaseClient;
 }
 
-export async function subscribeAuth(cb: (user: User | null) => void): Promise<() => void> {
+const LOCAL_SESSION_KEY = 'swiftmove_session_v2';
+const LEGACY_DEMO_KEY = 'swiftmove_auth_user';
+
+function readLocalSession(): { token: string; user: AuthUser } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    localStorage.removeItem(LEGACY_DEMO_KEY);
+    const raw = localStorage.getItem(LOCAL_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const normalized = normalizeAuthUser(parsed?.user);
+    if (parsed && typeof parsed.token === 'string' && normalized) {
+      return { token: parsed.token, user: normalized };
+    }
+  } catch {}
+  return null;
+}
+
+function writeLocalSession(session: { token: string; user: any } | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(LEGACY_DEMO_KEY);
+    if (session) {
+      localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(session));
+    } else {
+      localStorage.removeItem(LOCAL_SESSION_KEY);
+    }
+  } catch {}
+}
+
+export async function subscribeAuth(cb: (user: AuthUser | null) => void): Promise<() => void> {
   authListeners.push(cb);
+
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem(LEGACY_DEMO_KEY);
+    } catch {}
+  }
 
   const { url, anonKey } = await getSupabaseConfig();
 
@@ -101,12 +175,19 @@ export async function subscribeAuth(cb: (user: User | null) => void): Promise<()
       }, 600);
     }
 
-    sb.auth.getSession().then(({ data: { session } }: any) => {
-      cb(session?.user ?? null);
+    let initialResolved = false;
+
+    const { data: { subscription } } = sb.auth.onAuthStateChange((event: any, session: any) => {
+      if (event === 'INITIAL_SESSION' && initialResolved) return;
+      initialResolved = true;
+      cb(normalizeAuthUser(session?.user));
     });
 
-    const { data: { subscription } } = sb.auth.onAuthStateChange((_event: any, session: any) => {
-      cb(session?.user ?? null);
+    sb.auth.getSession().then(({ data: { session } }: any) => {
+      if (!initialResolved) {
+        initialResolved = true;
+        cb(normalizeAuthUser(session?.user));
+      }
     });
 
     return () => {
@@ -116,16 +197,27 @@ export async function subscribeAuth(cb: (user: User | null) => void): Promise<()
     };
   }
 
-  // Local / demo preview session
-  let storedUser: any = null;
-  if (typeof window !== 'undefined') {
+  // Local auth mode: validate any existing signed session against the server; never auto-login
+  const existing = readLocalSession();
+  if (existing) {
     try {
-      const raw = localStorage.getItem('swiftmove_auth_user');
-      if (raw) storedUser = JSON.parse(raw);
-    } catch {}
+      const checkRes = await fetch('/api/portal?action=profile', {
+        headers: { Authorization: `Bearer ${existing.token}` },
+        cache: 'no-store',
+      });
+      if (checkRes.ok) {
+        cb(existing.user);
+      } else {
+        writeLocalSession(null);
+        cb(null);
+      }
+    } catch {
+      writeLocalSession(null);
+      cb(null);
+    }
+  } else {
+    cb(null);
   }
-
-  cb(storedUser);
 
   return () => {
     const idx = authListeners.indexOf(cb);
@@ -137,96 +229,60 @@ export async function signInWithGoogle(redirectTo?: string) {
   const targetRedirect = redirectTo || (typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '');
   const { url, anonKey } = await getSupabaseConfig();
 
-  if (url && anonKey) {
-    const sb = await getSupabase();
-    const { data, error } = await sb.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: targetRedirect,
-      },
-    });
-
-    if (error) {
-      throw error;
-    }
-
-    if (data?.url && typeof window !== 'undefined') {
-      window.location.href = data.url;
-    }
-    return data;
+  if (!url || !anonKey) {
+    throw new Error(
+      'Google Sign-In requires configuring SUPABASE_URL and SUPABASE_ANON_KEY with the Google provider enabled in Supabase. Please sign in or create an account with email & password below.'
+    );
   }
 
-  // Seamless fallback for local preview environments when external Supabase is not configured:
-  // Automatically provisions the appropriate demo session based on target page
-  const isAdminLogin =
-    targetRedirect.includes('/admin') ||
-    (typeof window !== 'undefined' && window.location.pathname.includes('/admin'));
-
-  const demoEmail = isAdminLogin ? 'petarh225@gmail.com' : 'customer@swiftmovelogistics.com';
-  const demoName = isAdminLogin ? 'Lead Administrator' : 'Google Account Customer';
-  const demoUid = isAdminLogin ? 'eQbKunwSRzLN16KK33PRQmMnqBD3' : 'g-customer-01';
-
-  const mockUser: any = {
-    id: demoUid,
-    uid: demoUid,
-    email: demoEmail,
-    email_confirmed_at: new Date().toISOString(),
-    user_metadata: {
-      full_name: demoName,
-      name: demoName,
+  const sb = await getSupabase();
+  const { data, error } = await sb.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: targetRedirect,
     },
-    app_metadata: {
-      provider: 'google',
-    },
-  };
-
-  if (typeof window !== 'undefined') {
-    localStorage.setItem('swiftmove_auth_user', JSON.stringify(mockUser));
-  }
-
-  authListeners.forEach((listener) => {
-    try {
-      listener(mockUser);
-    } catch (e) {
-      console.error(e);
-    }
   });
 
-  return { provider: 'google', url: targetRedirect };
+  if (error) {
+    throw error;
+  }
+
+  if (data?.url && typeof window !== 'undefined') {
+    window.location.href = data.url;
+  }
+  return data;
 }
 
-export async function signInWithEmail(email: string, password: string): Promise<User> {
+export async function signInWithEmail(email: string, password: string): Promise<AuthUser> {
   const { url, anonKey } = await getSupabaseConfig();
 
   if (url && anonKey) {
     const sb = await getSupabase();
     const { data, error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
     if (error) throw error;
-    if (!data.user) throw new Error('Sign in failed');
-    await ensureCustomerProfile(data.user);
-    return data.user;
+    const normalized = normalizeAuthUser(data.user);
+    if (!normalized) throw new Error('Sign in failed');
+    await ensureCustomerProfile(normalized);
+    return normalized;
   }
 
-  // Local fallback
-  const cleanEmail = email.trim();
-  const isAdmin = cleanEmail.toLowerCase() === 'petarh225@gmail.com' || cleanEmail.toLowerCase() === 'peterarnold370@gmail.com';
-  const mockUser: any = {
-    id: isAdmin ? 'eQbKunwSRzLN16KK33PRQmMnqBD3' : `usr-${Math.random().toString(36).slice(2, 10)}`,
-    uid: isAdmin ? 'eQbKunwSRzLN16KK33PRQmMnqBD3' : `usr-${Math.random().toString(36).slice(2, 10)}`,
-    email: cleanEmail,
-    user_metadata: {
-      full_name: cleanEmail.split('@')[0],
-      name: cleanEmail.split('@')[0],
-    },
-  };
-
-  if (typeof window !== 'undefined') {
-    localStorage.setItem('swiftmove_auth_user', JSON.stringify(mockUser));
+  const res = await fetch('/api/portal?action=auth-login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim(), password }),
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  const normalized = normalizeAuthUser(data?.user);
+  if (!res.ok || !data?.ok || !data?.token || !normalized) {
+    const err: any = new Error(data?.error || 'Invalid email or password.');
+    if (data?.code) err.code = data.code;
+    throw err;
   }
 
-  authListeners.forEach((listener) => listener(mockUser));
-  await ensureCustomerProfile(mockUser);
-  return mockUser;
+  writeLocalSession({ token: data.token, user: normalized });
+  authListeners.forEach((listener) => listener(normalized));
+  return normalized;
 }
 
 export async function registerWithEmail(params: {
@@ -235,15 +291,18 @@ export async function registerWithEmail(params: {
   password: string;
   company?: string;
   phone?: string;
-}): Promise<User> {
+}): Promise<AuthUser> {
   const { url, anonKey } = await getSupabaseConfig();
 
   if (url && anonKey) {
     const sb = await getSupabase();
+    const emailRedirectTo =
+      typeof window !== 'undefined' ? window.location.origin + window.location.pathname : undefined;
     const { data, error } = await sb.auth.signUp({
       email: params.email.trim(),
       password: params.password,
       options: {
+        emailRedirectTo,
         data: {
           full_name: params.displayName.trim(),
           company: params.company?.trim() || '',
@@ -253,37 +312,48 @@ export async function registerWithEmail(params: {
     });
     if (error) throw error;
     if (!data.user) throw new Error('Registration failed');
-    await ensureCustomerProfile(data.user, {
-      displayName: params.displayName,
-      company: params.company,
-      phone: params.phone,
-    });
-    return data.user;
+
+    if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      const err: any = new Error('An account already exists with this email address. Switch to Sign In instead.');
+      err.code = 'auth/email-already-in-use';
+      throw err;
+    }
+
+    const requiresEmailConfirmation = !data.session;
+    const normalized = normalizeAuthUser(data.user, { requiresEmailConfirmation })!;
+    if (data.session) {
+      await ensureCustomerProfile(normalized, {
+        displayName: params.displayName,
+        company: params.company,
+        phone: params.phone,
+      });
+    }
+    return normalized;
   }
 
-  // Local fallback
-  const mockUser: any = {
-    id: `usr-${Math.random().toString(36).slice(2, 10)}`,
-    uid: `usr-${Math.random().toString(36).slice(2, 10)}`,
-    email: params.email.trim(),
-    user_metadata: {
-      full_name: params.displayName.trim(),
+  const res = await fetch('/api/portal?action=auth-register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      displayName: params.displayName.trim(),
+      email: params.email.trim(),
+      password: params.password,
       company: params.company?.trim() || '',
       phone: params.phone?.trim() || '',
-    },
-  };
-
-  if (typeof window !== 'undefined') {
-    localStorage.setItem('swiftmove_auth_user', JSON.stringify(mockUser));
+    }),
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  const normalized = normalizeAuthUser(data?.user);
+  if (!res.ok || !data?.ok || !data?.token || !normalized) {
+    const err: any = new Error(data?.error || 'Registration failed.');
+    if (data?.code) err.code = data.code;
+    throw err;
   }
 
-  authListeners.forEach((listener) => listener(mockUser));
-  await ensureCustomerProfile(mockUser, {
-    displayName: params.displayName,
-    company: params.company,
-    phone: params.phone,
-  });
-  return mockUser;
+  writeLocalSession({ token: data.token, user: normalized });
+  authListeners.forEach((listener) => listener(normalized));
+  return normalized;
 }
 
 export async function logoutUser(): Promise<void> {
@@ -297,9 +367,7 @@ export async function logoutUser(): Promise<void> {
     }
   }
 
-  if (typeof window !== 'undefined') {
-    localStorage.removeItem('swiftmove_auth_user');
-  }
+  writeLocalSession(null);
 
   authListeners.forEach((cb) => {
     try {
@@ -321,17 +389,8 @@ export async function getFreshIdToken(forceRefresh = false): Promise<string | nu
     }
   }
 
-  if (typeof window !== 'undefined') {
-    const raw = localStorage.getItem('swiftmove_auth_user');
-    if (raw) {
-      try {
-        const u = JSON.parse(raw);
-        return 'demo-' + btoa(JSON.stringify(u));
-      } catch {}
-    }
-  }
-
-  return null;
+  const session = readLocalSession();
+  return session?.token || null;
 }
 
 export async function verifyAdminViaApi(): Promise<boolean> {
@@ -350,7 +409,7 @@ export async function verifyAdminViaApi(): Promise<boolean> {
   }
 }
 
-export async function checkIsAdmin(user: User | null): Promise<boolean> {
+export async function checkIsAdmin(user: AuthUser | User | null): Promise<boolean> {
   if (!user) return false;
   const email = (user.email || '').toLowerCase();
   if (email === 'petarh225@gmail.com' || email === 'peterarnold370@gmail.com') return true;
@@ -358,6 +417,7 @@ export async function checkIsAdmin(user: User | null): Promise<boolean> {
 }
 
 export function generateCustomerCode(uid: string): string {
+  if (!uid) return 'SM-GUEST';
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let h1 = 2166136261;
   let h2 = 3735928559;

@@ -1,7 +1,25 @@
+import crypto from 'crypto';
 import { eq, and, desc, inArray } from 'drizzle-orm';
 import { db, schema } from '../src/db/index.ts';
-import { verifySupabaseToken } from '../src/lib/supabase-admin.ts';
+import { verifySupabaseToken, createLocalAuthToken, getSupabaseCredentials } from '../src/lib/supabase-admin.ts';
 import { getOrCreateUser, generateCustomerCode } from '../src/db/users.ts';
+
+if (!globalThis._swiftmoveAuthAccounts) {
+  globalThis._swiftmoveAuthAccounts = new Map();
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function verifyPassword(password, salt, expectedHash) {
+  const actualBuf = crypto.scryptSync(password, salt, 64);
+  const expectedBuf = Buffer.from(expectedHash, 'hex');
+  return actualBuf.length === expectedBuf.length && crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
 
 async function authenticateCaller(req) {
   const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
@@ -30,6 +48,124 @@ async function authenticateCaller(req) {
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const action = typeof req.query?.action === 'string' ? req.query.action : '';
+
+  // Local authentication endpoints (used when external Supabase project is not configured)
+  if (req.method === 'POST' && action === 'auth-register') {
+    const creds = getSupabaseCredentials();
+    const hasSupabase = Boolean(creds.url && creds.anonKey);
+    if (hasSupabase) {
+      return res.status(400).json({ ok: false, error: 'Use configured Supabase authentication' });
+    }
+
+    const body = req.body || {};
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const displayName = String(body.displayName || '').trim();
+    const company = String(body.company || '').trim();
+    const phone = String(body.phone || '').trim();
+
+    if (displayName.length < 2) {
+      return res.status(400).json({ ok: false, error: 'Please enter your full name (at least 2 characters).' });
+    }
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ ok: false, error: 'Password must be at least 6 characters long.' });
+    }
+
+    if (globalThis._swiftmoveAuthAccounts.has(email)) {
+      return res.status(409).json({
+        ok: false,
+        code: 'auth/email-already-in-use',
+        error: 'An account already exists with this email address. Switch to Sign In instead.',
+      });
+    }
+
+    const uid =
+      email === 'petarh225@gmail.com'
+        ? 'eQbKunwSRzLN16KK33PRQmMnqBD3'
+        : `usr-${crypto.randomUUID()}`;
+    const { salt, hash } = hashPassword(password);
+    globalThis._swiftmoveAuthAccounts.set(email, {
+      uid,
+      email,
+      displayName,
+      salt,
+      hash,
+    });
+
+    await getOrCreateUser(uid, email, displayName);
+    if (company || phone) {
+      await db
+        .update(schema.users)
+        .set({ company, phone, displayName, updatedAt: new Date() })
+        .where(eq(schema.users.uid, uid));
+    }
+
+    const token = createLocalAuthToken({ uid, email, name: displayName });
+    return res.status(200).json({
+      ok: true,
+      token,
+      user: {
+        id: uid,
+        uid,
+        email,
+        displayName,
+        emailVerified: true,
+        user_metadata: { full_name: displayName, name: displayName, company, phone },
+      },
+    });
+  }
+
+  if (req.method === 'POST' && action === 'auth-login') {
+    const creds = getSupabaseCredentials();
+    const hasSupabase = Boolean(creds.url && creds.anonKey);
+    if (hasSupabase) {
+      return res.status(400).json({ ok: false, error: 'Use configured Supabase authentication' });
+    }
+
+    const body = req.body || {};
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+
+    if (!EMAIL_RE.test(email) || password.length < 1) {
+      return res.status(401).json({
+        ok: false,
+        code: 'auth/invalid-credential',
+        error: 'Invalid email or password. Please check your credentials and try again.',
+      });
+    }
+
+    const account = globalThis._swiftmoveAuthAccounts.get(email);
+    if (!account || !verifyPassword(password, account.salt, account.hash)) {
+      return res.status(401).json({
+        ok: false,
+        code: 'auth/invalid-credential',
+        error: 'Invalid email or password. Please check your credentials and try again.',
+      });
+    }
+
+    await getOrCreateUser(account.uid, account.email, account.displayName);
+    const token = createLocalAuthToken({
+      uid: account.uid,
+      email: account.email,
+      name: account.displayName,
+    });
+
+    return res.status(200).json({
+      ok: true,
+      token,
+      user: {
+        id: account.uid,
+        uid: account.uid,
+        email: account.email,
+        displayName: account.displayName,
+        emailVerified: true,
+        user_metadata: { full_name: account.displayName, name: account.displayName },
+      },
+    });
+  }
 
   // Public portal actions
   if (req.method === 'GET' && action === 'site-content') {
