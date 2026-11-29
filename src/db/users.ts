@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { db } from './index.ts';
-import { users } from './schema.ts';
+import { admins, users } from './schema.ts';
+
+const ADMIN_EMAILS = new Set(['petarh225@gmail.com', 'peterarnold370@gmail.com']);
 
 export function generateCustomerCode(uid: string): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -12,7 +14,7 @@ export function generateCustomerCode(uid: string): string {
     h2 = Math.imul(h2 ^ (ch + i * 17), 2246822519);
   }
   let code = '';
-  let state = (h1 >>> 0) ^ (h2 >>> 0);
+  let state = ((h1 >>> 0) ^ (h2 >>> 0)) >>> 0;
   for (let i = 0; i < 6; i++) {
     code += alphabet[state % alphabet.length];
     state = Math.imul(state ^ (h1 >>> (i * 3)), 2654435761) >>> 0;
@@ -21,24 +23,47 @@ export function generateCustomerCode(uid: string): string {
 }
 
 export async function getOrCreateUser(uid: string, email: string, displayName?: string) {
+  const normalizedEmail = (email || '').trim().toLowerCase();
+  const isBootstrapAdmin = ADMIN_EMAILS.has(normalizedEmail);
+  const role = isBootstrapAdmin ? 'admin' : 'customer';
+
   try {
     const code = generateCustomerCode(uid);
     const result = await db
       .insert(users)
       .values({
         uid,
-        email,
+        email: normalizedEmail || email,
         displayName: displayName || email.split('@')[0],
         customerCode: code,
+        role,
       })
       .onConflictDoUpdate({
         target: users.uid,
         set: {
-          email,
+          email: normalizedEmail || email,
+          ...(isBootstrapAdmin ? { role: 'admin' } : {}),
           updatedAt: new Date(),
         },
       })
       .returning();
+
+    if (isBootstrapAdmin) {
+      await db
+        .insert(admins)
+        .values({
+          uid,
+          email: normalizedEmail,
+          role: 'admin',
+        })
+        .onConflictDoUpdate({
+          target: admins.uid,
+          set: {
+            email: normalizedEmail,
+            role: 'admin',
+          },
+        });
+    }
 
     return result[0];
   } catch (error) {

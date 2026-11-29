@@ -1,5 +1,6 @@
 import {
   subscribeAuth,
+  consumeAuthRedirectError,
   signInWithGoogle,
   signInWithEmail,
   logoutUser,
@@ -8,7 +9,7 @@ import {
   verifyAdminViaApi,
   PACKAGE_STATUS_PROGRESS,
   formatTimestamp,
-} from '/supabase-client.js?v=20261129b';
+} from '/supabase-client.js?v=20261129c';
 
 const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -142,16 +143,26 @@ function statusClass(status) {
 
 function friendlyAuthError(err) {
   const code = err && err.code ? String(err.code) : '';
+  const msg = err && err.message ? String(err.message) : '';
+  const lower = msg.toLowerCase();
+  if (lower.includes('email not confirmed')) {
+    return 'Please confirm your email address using the verification link sent to your inbox before signing in.';
+  }
   if (code === 'auth/operation-not-allowed') {
     return 'Email/Password sign-in is not enabled yet in Supabase Auth settings. Use "Continue with Google" or enable Email provider.';
   }
-  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+  if (lower.includes('invalid login credentials') || code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
     return 'Invalid email or password.';
   }
   if (code === 'auth/popup-closed-by-user') {
     return 'Sign-in window was closed before completing authentication.';
   }
-  return (err && err.message) || 'Sign-in failed.';
+  return msg || 'Sign-in failed.';
+}
+
+const initialAdminRedirectError = consumeAuthRedirectError();
+if (initialAdminRedirectError) {
+  showMsg(adminAuthMsg, initialAdminRedirectError, 'err');
 }
 
 // Sign-in handlers

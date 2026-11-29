@@ -35,6 +35,13 @@ async function verifyAdminCaller(req) {
     return { uid, email, idToken };
   }
 
+  if (email) {
+    const adminByEmail = await db.select().from(schema.admins).where(eq(schema.admins.email, email)).limit(1);
+    if (adminByEmail.length > 0 && adminByEmail[0].role === 'admin') {
+      return { uid, email, idToken };
+    }
+  }
+
   const userRows = await db.select().from(schema.users).where(eq(schema.users.uid, uid)).limit(1);
   if (userRows.length > 0 && userRows[0].role === 'admin') {
     return { uid, email, idToken };

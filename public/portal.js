@@ -1,5 +1,6 @@
 import {
   subscribeAuth,
+  consumeAuthRedirectError,
   signInWithGoogle,
   signInWithEmail,
   registerWithEmail,
@@ -19,7 +20,7 @@ import {
   markAllNotificationsRead,
   generateCustomerCode,
   formatTimestamp,
-} from '/supabase-client.js?v=20261129b';
+} from '/supabase-client.js?v=20261129c';
 
 const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -80,26 +81,37 @@ function showMessage(el, text, kind = 'ok') {
   }
   el.className = `msg ${kind}`;
   el.textContent = text;
+  el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function friendlyAuthError(err) {
   const code = err && err.code ? String(err.code) : '';
-  if (code === 'auth/operation-not-allowed') {
-    return 'Email/Password sign-in is not enabled yet in Supabase Auth settings. Use "Continue with Google" or enable Email provider.';
+  const msg = err && err.message ? String(err.message) : '';
+  const lower = msg.toLowerCase();
+  if (lower.includes('email not confirmed')) {
+    return 'Please confirm your email address using the verification link sent to your inbox before signing in.';
   }
-  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+  if (lower.includes('invalid login credentials') || code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
     return 'Invalid email or password. Please check your credentials and try again.';
   }
-  if (code === 'auth/email-already-in-use') {
+  if (lower.includes('user already registered') || code === 'auth/email-already-in-use') {
     return 'An account already exists with this email address. Switch to Sign In instead.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email/Password sign-in is not enabled yet in Supabase Auth settings. Use "Continue with Google" or enable Email provider.';
   }
   if (code === 'auth/popup-closed-by-user') {
     return 'Sign-in window was closed before completing authentication.';
   }
-  if (code === 'auth/weak-password') {
+  if (code === 'auth/weak-password' || lower.includes('password should be at least')) {
     return 'Password must be at least 6 characters long.';
   }
-  return (err && err.message) || 'Authentication failed. Please try again.';
+  return msg || 'Authentication failed. Please try again.';
+}
+
+const initialRedirectError = consumeAuthRedirectError();
+if (initialRedirectError) {
+  showMessage(authMsg, initialRedirectError, 'err');
 }
 
 function statusClass(status) {

@@ -13,7 +13,33 @@ export interface AuthUser {
 
 let cachedConfig: { url: string; anonKey: string } | null = null;
 let supabaseClient: any = null;
+let latestSupabaseAccessToken: string | null = null;
 const authListeners: Array<(user: AuthUser | null) => void> = [];
+
+export function consumeAuthRedirectError(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashRaw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash;
+    const hashParams = new URLSearchParams(hashRaw);
+    const errDesc = searchParams.get('error_description') || hashParams.get('error_description');
+    const errCode = searchParams.get('error') || hashParams.get('error');
+    if (errDesc || errCode) {
+      if (searchParams.has('error') || searchParams.has('error_description') || searchParams.has('error_code')) {
+        searchParams.delete('error');
+        searchParams.delete('error_description');
+        searchParams.delete('error_code');
+        const qs = searchParams.toString();
+        window.history.replaceState({}, document.title, window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+      }
+      if (hashParams.has('error') || hashParams.has('error_description')) {
+        window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+      }
+      return decodeURIComponent(String(errDesc || errCode).replace(/\+/g, ' '));
+    }
+  } catch {}
+  return null;
+}
 
 function normalizeAuthUser(raw: any, extras?: { requiresEmailConfirmation?: boolean }): AuthUser | null {
   if (!raw) return null;
@@ -168,39 +194,17 @@ export async function subscribeAuth(cb: (user: AuthUser | null) => void): Promis
   if (url && anonKey) {
     const sb = await getSupabase();
 
-    // Handle PKCE code exchange if present in query string
-    if (typeof window !== 'undefined' && window.location.search.includes('code=')) {
-      const params = new URLSearchParams(window.location.search);
-      const code = params.get('code');
-      if (code) {
-        try {
-          await sb.auth.exchangeCodeForSession(code);
-          const cleanUrl = window.location.pathname + window.location.hash;
-          window.history.replaceState({}, document.title, cleanUrl);
-        } catch (err) {
-          console.error('Error exchanging OAuth code for session:', err);
-        }
-      }
-    }
-
-    // Clean URL hash if OAuth access token was detected in URL
-    if (typeof window !== 'undefined' && window.location.hash.includes('access_token=')) {
-      setTimeout(() => {
-        if (window.location.hash.includes('access_token=')) {
-          window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
-        }
-      }, 600);
-    }
-
     let initialResolved = false;
 
     const { data: { subscription } } = sb.auth.onAuthStateChange((event: any, session: any) => {
+      latestSupabaseAccessToken = session?.access_token || null;
       if (event === 'INITIAL_SESSION' && initialResolved) return;
       initialResolved = true;
       cb(normalizeAuthUser(session?.user));
     });
 
     sb.auth.getSession().then(({ data: { session } }: any) => {
+      latestSupabaseAccessToken = session?.access_token || null;
       if (!initialResolved) {
         initialResolved = true;
         cb(normalizeAuthUser(session?.user));
@@ -279,6 +283,7 @@ export async function signInWithEmail(email: string, password: string): Promise<
     if (error) throw error;
     const normalized = normalizeAuthUser(data.user);
     if (!normalized) throw new Error('Sign in failed');
+    latestSupabaseAccessToken = data.session?.access_token || latestSupabaseAccessToken;
     await ensureCustomerProfile(normalized);
     return normalized;
   }
@@ -339,6 +344,7 @@ export async function registerWithEmail(params: {
     const requiresEmailConfirmation = !data.session;
     const normalized = normalizeAuthUser(data.user, { requiresEmailConfirmation })!;
     if (data.session) {
+      latestSupabaseAccessToken = data.session.access_token || latestSupabaseAccessToken;
       await ensureCustomerProfile(normalized, {
         displayName: params.displayName,
         company: params.company,
@@ -374,6 +380,7 @@ export async function registerWithEmail(params: {
 }
 
 export async function logoutUser(): Promise<void> {
+  latestSupabaseAccessToken = null;
   const { url, anonKey } = await getSupabaseConfig();
   if (url && anonKey) {
     try {
@@ -399,10 +406,14 @@ export async function getFreshIdToken(forceRefresh = false): Promise<string | nu
   const { url, anonKey } = await getSupabaseConfig();
 
   if (url && anonKey) {
+    if (latestSupabaseAccessToken && !forceRefresh) {
+      return latestSupabaseAccessToken;
+    }
     const sb = await getSupabase();
     if (sb) {
       const { data: { session } } = await sb.auth.getSession();
-      return session?.access_token || null;
+      latestSupabaseAccessToken = session?.access_token || null;
+      return latestSupabaseAccessToken;
     }
   }
 
@@ -444,7 +455,7 @@ export function generateCustomerCode(uid: string): string {
     h2 = Math.imul(h2 ^ (ch + i * 17), 2246822519);
   }
   let code = '';
-  let state = (h1 >>> 0) ^ (h2 >>> 0);
+  let state = ((h1 >>> 0) ^ (h2 >>> 0)) >>> 0;
   for (let i = 0; i < 6; i++) {
     code += alphabet[state % alphabet.length];
     state = Math.imul(state ^ (h1 >>> (i * 3)), 2654435761) >>> 0;

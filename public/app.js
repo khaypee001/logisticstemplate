@@ -74,7 +74,7 @@
   // Load Firebase client module dynamically if available
   let fb = null;
   try {
-    fb = await import('/supabase-client.js?v=20261129b');
+    fb = await import('/supabase-client.js?v=20261129c');
   } catch {
     fb = null;
   }
