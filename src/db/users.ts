@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { admins, users } from './schema.ts';
+import { createAndBroadcastNotification } from '../lib/realtime-hub.ts';
 
 const ADMIN_EMAILS = new Set(['petarh225@gmail.com', 'peterarnold370@gmail.com']);
 
@@ -28,6 +29,9 @@ export async function getOrCreateUser(uid: string, email: string, displayName?: 
   const role = isBootstrapAdmin ? 'admin' : 'customer';
 
   try {
+    const preExisting = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
+    const isBrandNewUser = preExisting.length === 0;
+
     const code = generateCustomerCode(uid);
     const result = await db
       .insert(users)
@@ -63,6 +67,13 @@ export async function getOrCreateUser(uid: string, email: string, displayName?: 
             role: 'admin',
           },
         });
+    } else if (isBrandNewUser) {
+      void createAndBroadcastNotification({
+        customerUid: '__ADMIN__',
+        title: `New Customer Registered: ${code}`,
+        message: `${displayName || normalizedEmail || 'New customer'} (${normalizedEmail}) created a SwiftMove portal account.`,
+        packageCode: 'customers',
+      });
     }
 
     return result[0];

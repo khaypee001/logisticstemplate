@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'fs';
+import http from 'http';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -9,6 +10,7 @@ import healthHandler from './api/health.js';
 import adminHandler from './api/admin.js';
 import portalHandler from './api/portal.js';
 import configHandler, { getSupabaseCredentials } from './api/config.js';
+import { attachRealtimeWebSocketServer } from './lib/realtime-hub.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -95,6 +97,9 @@ app.use((req, res) => {
   return res.status(404).sendFile(path.join(publicDir, '404.html'));
 });
 
-app.listen(PORT, '0.0.0.0', () => {
+const server = http.createServer(app);
+attachRealtimeWebSocketServer(server);
+
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`SwiftMove Logistics running at http://0.0.0.0:${PORT}`);
 });

@@ -16,6 +16,12 @@ let supabaseClient: any = null;
 let latestSupabaseAccessToken: string | null = null;
 const authListeners: Array<(user: AuthUser | null) => void> = [];
 
+const SOUND_PREF_KEY = 'swiftmove_notif_sound_enabled';
+const SEEN_NOTIFS_KEY = 'swiftmove_seen_notif_ids_v1';
+let sharedAudioCtx: AudioContext | null = null;
+let audioUnlockInstalled = false;
+let pendingSoundKind: 'customer' | 'admin' | null = null;
+
 export function consumeAuthRedirectError(): string | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -578,6 +584,9 @@ export async function requestCustomerShipment(input: any) {
     method: 'POST',
     body: JSON.stringify(input),
   });
+  if (res?.adminNotification) {
+    void relayRealtimeBroadcast(res.adminNotification);
+  }
   return res.shipment;
 }
 
@@ -596,8 +605,12 @@ export async function submitQuoteToFirestore(input: any) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error('Failed to submit quote');
-  return res.json();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to submit quote');
+  if (data?.adminNotification) {
+    void relayRealtimeBroadcast(data.adminNotification);
+  }
+  return data;
 }
 
 export async function listActiveWarehouses() {
@@ -629,6 +642,9 @@ export async function preAlertCustomerPackage(input: any) {
       notes: input.notes,
     }),
   });
+  if (res?.adminNotification) {
+    void relayRealtimeBroadcast(res.adminNotification);
+  }
   return res.pkg;
 }
 
@@ -740,6 +756,29 @@ export async function adminListAllPackages() {
   return res?.packages || [];
 }
 
+export async function adminListAllNotifications() {
+  try {
+    const res = await adminApiFetch('notifications');
+    return res?.notifications || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function adminMarkNotificationRead(notificationId: string) {
+  await adminApiFetch('mark-notification-read', {
+    method: 'POST',
+    body: JSON.stringify({ notificationId }),
+  });
+}
+
+export async function adminMarkAllNotificationsRead(notificationIds: string[] = []) {
+  await adminApiFetch('mark-all-notifications-read', {
+    method: 'POST',
+    body: JSON.stringify({ notificationIds }),
+  });
+}
+
 export async function adminSendNotification(input: any) {
   await adminApiFetch('send-notification', {
     method: 'POST',
@@ -774,3 +813,595 @@ export const PACKAGE_STATUS_PROGRESS: Record<string, number> = {
   'Out for Delivery': 95,
   'Delivered': 100,
 };
+
+// --- Real-Time Notification Sound & WebSocket / Supabase Realtime Engine ---
+
+export function isNotificationSoundEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return localStorage.getItem(SOUND_PREF_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function getOrCreateAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
+  if (!Ctx) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new Ctx();
+  }
+  return sharedAudioCtx;
+}
+
+export function ensureAudioUnlocked() {
+  if (typeof window === 'undefined' || audioUnlockInstalled) return;
+  audioUnlockInstalled = true;
+
+  const unlock = () => {
+    const ctx = getOrCreateAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(() => {
+          if (pendingSoundKind) {
+            const kind = pendingSoundKind;
+            pendingSoundKind = null;
+            void playNotificationSound(kind);
+          }
+        })
+        .catch(() => {});
+    } else if (pendingSoundKind) {
+      const kind = pendingSoundKind;
+      pendingSoundKind = null;
+      void playNotificationSound(kind);
+    }
+  };
+
+  window.addEventListener('pointerdown', unlock, { passive: true });
+  window.addEventListener('keydown', unlock, { passive: true });
+  window.addEventListener('touchstart', unlock, { passive: true });
+  window.addEventListener('click', unlock, { passive: true });
+}
+
+export async function playNotificationSound(kind: 'customer' | 'admin' = 'customer'): Promise<boolean> {
+  if (!isNotificationSoundEnabled()) return false;
+  ensureAudioUnlocked();
+
+  const ctx = getOrCreateAudioContext();
+  if (!ctx) return false;
+
+  if (ctx.state === 'suspended') {
+    try {
+      await ctx.resume();
+    } catch {
+      pendingSoundKind = kind;
+      return false;
+    }
+  }
+
+  if (ctx.state !== 'running') {
+    pendingSoundKind = kind;
+    return false;
+  }
+
+  try {
+    const now = ctx.currentTime;
+    const notes =
+      kind === 'admin'
+        ? [
+            { freq: 659.25, delay: 0, duration: 0.14 },
+            { freq: 987.77, delay: 0.11, duration: 0.16 },
+            { freq: 1318.51, delay: 0.22, duration: 0.24 },
+          ]
+        : [
+            { freq: 587.33, delay: 0, duration: 0.14 },
+            { freq: 783.99, delay: 0.11, duration: 0.16 },
+            { freq: 1046.5, delay: 0.22, duration: 0.26 },
+          ];
+
+    for (const note of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(note.freq, now + note.delay);
+
+      gain.gain.setValueAtTime(0.0001, now + note.delay);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + note.delay + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.delay + note.duration);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + note.delay);
+      osc.stop(now + note.delay + note.duration + 0.02);
+    }
+    pendingSoundKind = null;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function setNotificationSoundEnabled(
+  enabled: boolean,
+  previewRole: 'customer' | 'admin' = 'customer'
+): boolean {
+  if (typeof window === 'undefined') return enabled;
+  try {
+    localStorage.setItem(SOUND_PREF_KEY, enabled ? 'true' : 'false');
+  } catch {}
+  if (enabled) {
+    void playNotificationSound(previewRole);
+  } else {
+    pendingSoundKind = null;
+  }
+  return enabled;
+}
+
+type RealtimeAudience = 'customer' | 'admin';
+
+export interface RealtimeNotificationEvent {
+  notification: {
+    notificationId: string;
+    customerUid: string;
+    title: string;
+    message: string;
+    packageCode?: string | null;
+    read?: boolean;
+    createdAt?: string | Date;
+  };
+  audience: RealtimeAudience;
+}
+
+const realtimeSubscribers = new Set<(event: RealtimeNotificationEvent) => void>();
+const statsSubscribers = new Set<(content: any) => void>();
+let realtimeStarted = false;
+let authStateInitialized = false;
+let realtimeActiveUser: AuthUser | null = null;
+let realtimeIsAdmin = false;
+let realtimeWs: WebSocket | null = null;
+let realtimeWsMode: 'none' | 'public' | 'auth' = 'none';
+let realtimeWsReconnectTimer: any = null;
+let realtimeWsPingTimer: any = null;
+let realtimeWsAttempts = 0;
+let realtimeWsSupported = true;
+let realtimeChannel: any = null;
+let seenLoaded = false;
+const seenNotificationIds = new Set<string>();
+const initialSeededAudiences = new Set<string>();
+
+function loadSeenNotificationIds() {
+  if (seenLoaded || typeof window === 'undefined') return;
+  seenLoaded = true;
+  try {
+    const raw = sessionStorage.getItem(SEEN_NOTIFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.slice(-200).forEach((id) => seenNotificationIds.add(String(id)));
+      }
+    }
+  } catch {}
+}
+
+function saveSeenNotificationId(id: string) {
+  if (!id) return;
+  loadSeenNotificationIds();
+  seenNotificationIds.add(id);
+  if (typeof window === 'undefined') return;
+  try {
+    const list = Array.from(seenNotificationIds).slice(-200);
+    sessionStorage.setItem(SEEN_NOTIFS_KEY, JSON.stringify(list));
+  } catch {}
+}
+
+function escToast(s: any): string {
+  return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] || c));
+}
+
+export function showSiteNotificationToast(event: RealtimeNotificationEvent) {
+  if (typeof document === 'undefined') return;
+  let stack = document.getElementById('sm-toast-stack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.id = 'sm-toast-stack';
+    stack.className = 'sm-toast-stack';
+    stack.setAttribute('aria-live', 'polite');
+    document.body.appendChild(stack);
+  }
+
+  const { notification, audience } = event;
+  const targetHref = audience === 'admin' ? '/admin' : '/portal';
+  const toast = document.createElement('div');
+  toast.className = `sm-toast ${audience === 'admin' ? 'sm-toast-admin' : ''}`;
+  toast.setAttribute('role', 'status');
+  toast.innerHTML = `
+    <div class="sm-toast-body">
+      <div class="sm-toast-kicker">${audience === 'admin' ? 'Operations Alert' : 'Live Update'}</div>
+      <strong class="sm-toast-title">${escToast(notification.title)}</strong>
+      <p class="sm-toast-msg">${escToast(notification.message)}</p>
+    </div>
+    <div class="sm-toast-actions">
+      <a class="btn sm" href="${targetHref}">View</a>
+      <button type="button" class="sm-toast-close" aria-label="Dismiss notification">&times;</button>
+    </div>
+  `;
+
+  const removeToast = () => {
+    toast.classList.add('sm-toast-out');
+    setTimeout(() => toast.remove(), 220);
+  };
+
+  toast.querySelector('.sm-toast-close')?.addEventListener('click', removeToast);
+  stack.prepend(toast);
+
+  // Cap stack at 4 visible toasts
+  while (stack.children.length > 4) {
+    stack.lastElementChild?.remove();
+  }
+
+  setTimeout(removeToast, 9500);
+}
+
+function dispatchIncomingNotification(notification: any, audience: RealtimeAudience, playAudio = true) {
+  if (!notification || !notification.notificationId) return;
+  loadSeenNotificationIds();
+  if (seenNotificationIds.has(notification.notificationId)) return;
+  saveSeenNotificationId(notification.notificationId);
+
+  const event: RealtimeNotificationEvent = { notification, audience };
+  if (playAudio) {
+    void playNotificationSound(audience);
+  }
+  showSiteNotificationToast(event);
+
+  realtimeSubscribers.forEach((cb) => {
+    try {
+      cb(event);
+    } catch (err) {
+      console.error('Notification subscriber error:', err);
+    }
+  });
+}
+
+function dispatchSiteStatsUpdate(content: any) {
+  if (!content || typeof content !== 'object') return;
+  statsSubscribers.forEach((cb) => {
+    try {
+      cb(content);
+    } catch (err) {
+      console.error('Site stats subscriber error:', err);
+    }
+  });
+}
+
+async function syncServerNotifications(seedOnly = false) {
+  if (!realtimeActiveUser) return;
+  loadSeenNotificationIds();
+  const uid = realtimeActiveUser.uid || realtimeActiveUser.id;
+  if (!uid) return;
+
+  try {
+    const customerList = await listCustomerNotifications(uid);
+    const seedKey = `customer:${uid}`;
+    const isInitialSeed = seedOnly && !initialSeededAudiences.has(seedKey);
+    for (const n of customerList) {
+      if (!n?.notificationId) continue;
+      if (isInitialSeed || n.read) {
+        saveSeenNotificationId(n.notificationId);
+      } else if (!seenNotificationIds.has(n.notificationId)) {
+        dispatchIncomingNotification(n, 'customer', true);
+      }
+    }
+    initialSeededAudiences.add(seedKey);
+  } catch {}
+
+  if (realtimeIsAdmin) {
+    try {
+      const adminList = await adminListAllNotifications();
+      const seedKey = `admin:${uid}`;
+      const isInitialSeed = seedOnly && !initialSeededAudiences.has(seedKey);
+      for (const n of adminList) {
+        if (!n?.notificationId) continue;
+        if (isInitialSeed || n.read) {
+          saveSeenNotificationId(n.notificationId);
+        } else if (!seenNotificationIds.has(n.notificationId)) {
+          dispatchIncomingNotification(n, 'admin', true);
+        }
+      }
+      initialSeededAudiences.add(seedKey);
+    } catch {}
+  }
+}
+
+function cleanupRealtimeConnections() {
+  if (realtimeWsReconnectTimer) {
+    clearTimeout(realtimeWsReconnectTimer);
+    realtimeWsReconnectTimer = null;
+  }
+  if (realtimeWsPingTimer) {
+    clearInterval(realtimeWsPingTimer);
+    realtimeWsPingTimer = null;
+  }
+  if (realtimeWs) {
+    try {
+      realtimeWs.onclose = null;
+      realtimeWs.onerror = null;
+      realtimeWs.onmessage = null;
+      realtimeWs.close();
+    } catch {}
+    realtimeWs = null;
+  }
+  realtimeWsMode = 'none';
+  if (realtimeChannel && supabaseClient) {
+    try {
+      void supabaseClient.removeChannel(realtimeChannel);
+    } catch {}
+    realtimeChannel = null;
+  }
+}
+
+async function connectLocalWebSocket() {
+  if (typeof window === 'undefined' || !realtimeWsSupported) return;
+  const hasStatsInterest = statsSubscribers.size > 0;
+  if (!realtimeActiveUser && !hasStatsInterest) return;
+
+  const token = realtimeActiveUser ? await getFreshIdToken(false).catch(() => null) : null;
+  const desiredMode: 'auth' | 'public' | null = token ? 'auth' : hasStatsInterest ? 'public' : null;
+  if (!desiredMode) return;
+
+  if (realtimeWs && (realtimeWs.readyState === WebSocket.OPEN || realtimeWs.readyState === WebSocket.CONNECTING)) {
+    if (realtimeWsMode === 'public' && desiredMode === 'auth' && token && realtimeWs.readyState === WebSocket.OPEN) {
+      try {
+        realtimeWsMode = 'auth';
+        realtimeWs.send(JSON.stringify({ type: 'auth', token }));
+      } catch {}
+    }
+    return;
+  }
+
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsUrl = `${proto}//${window.location.host}/ws/notifications`;
+
+  let opened = false;
+  try {
+    const ws = new WebSocket(wsUrl);
+    realtimeWs = ws;
+    realtimeWsMode = desiredMode;
+
+    ws.onopen = () => {
+      opened = true;
+      realtimeWsAttempts = 0;
+      if (desiredMode === 'auth' && token) {
+        ws.send(JSON.stringify({ type: 'auth', token }));
+      } else {
+        ws.send(JSON.stringify({ type: 'subscribe:public' }));
+      }
+      if (realtimeWsPingTimer) clearInterval(realtimeWsPingTimer);
+      realtimeWsPingTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ping' }));
+        }
+      }, 25000);
+    };
+
+    ws.onmessage = (msgEvent) => {
+      try {
+        const data = JSON.parse(String(msgEvent.data));
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'auth:ok') {
+          void syncServerNotifications(false);
+          return;
+        }
+        if (data.type === 'stats:updated' && data.content) {
+          dispatchSiteStatsUpdate(data.content);
+          return;
+        }
+        if (data.type === 'notification:created' && data.notification && realtimeActiveUser) {
+          const audience: RealtimeAudience =
+            data.audience === 'admin' || data.notification.customerUid === '__ADMIN__' ? 'admin' : 'customer';
+          dispatchIncomingNotification(data.notification, audience, true);
+        }
+      } catch {}
+    };
+
+    ws.onerror = () => {
+      // Handled in onclose
+    };
+
+    ws.onclose = () => {
+      if (realtimeWsPingTimer) {
+        clearInterval(realtimeWsPingTimer);
+        realtimeWsPingTimer = null;
+      }
+      if (realtimeWs === ws) {
+        realtimeWs = null;
+        realtimeWsMode = 'none';
+      }
+      if (!realtimeActiveUser && statsSubscribers.size === 0) return;
+
+      realtimeWsAttempts += 1;
+      if (!opened && realtimeWsAttempts >= 2) {
+        // Serverless host without WS upgrade (e.g. Vercel): stop WS retries and rely on Supabase Realtime
+        realtimeWsSupported = false;
+        return;
+      }
+
+      const delay = Math.min(15000, 1500 * Math.pow(2, Math.min(realtimeWsAttempts - 1, 3)));
+      realtimeWsReconnectTimer = setTimeout(() => {
+        void connectLocalWebSocket();
+      }, delay);
+    };
+  } catch {
+    realtimeWsSupported = false;
+  }
+}
+
+async function connectSupabaseRealtimeChannel() {
+  if (!realtimeActiveUser && statsSubscribers.size === 0) return;
+  const { url, anonKey } = await getSupabaseConfig();
+  if (!url || !anonKey) return;
+
+  const sb = await getSupabase();
+  if (!sb || (!realtimeActiveUser && statsSubscribers.size === 0)) return;
+  if (realtimeChannel) return;
+
+  try {
+    realtimeChannel = sb
+      .channel('swiftmove-notifications', {
+        config: { broadcast: { self: false } },
+      })
+      .on('broadcast', { event: 'notification:created' }, (msg: any) => {
+        const payload = msg?.payload;
+        if (!payload || !realtimeActiveUser) return;
+        const myUid = realtimeActiveUser.uid || realtimeActiveUser.id;
+        const matchesCustomer = payload.audience === 'customer' && payload.targetUid === myUid;
+        const matchesAdmin = payload.audience === 'admin' && realtimeIsAdmin;
+        if (!matchesCustomer && !matchesAdmin) return;
+        void syncServerNotifications(false);
+      })
+      .on('broadcast', { event: 'stats:updated' }, (msg: any) => {
+        const content = msg?.payload?.content || msg?.payload;
+        if (content && typeof content === 'object') {
+          dispatchSiteStatsUpdate(content);
+        }
+      })
+      .subscribe();
+  } catch {}
+}
+
+async function broadcastEventToSupabaseChannel(event: string, payload: any) {
+  try {
+    if (realtimeChannel) {
+      await realtimeChannel.send({
+        type: 'broadcast',
+        event,
+        payload,
+      });
+      return;
+    }
+    const { url, anonKey } = await getSupabaseConfig();
+    if (!url || !anonKey) return;
+    const sb = await getSupabase();
+    if (!sb) return;
+    const tempChannel = sb.channel('swiftmove-notifications');
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 1500);
+      tempChannel.subscribe(async (status: string) => {
+        if (status === 'SUBSCRIBED') {
+          clearTimeout(timer);
+          try {
+            await tempChannel.send({
+              type: 'broadcast',
+              event,
+              payload,
+            });
+          } catch {}
+          try {
+            await sb.removeChannel(tempChannel);
+          } catch {}
+          resolve();
+        }
+      });
+    });
+  } catch {}
+}
+
+export async function relayRealtimeBroadcast(notification: any) {
+  if (!notification) return;
+  const isAdminNotif = notification.customerUid === '__ADMIN__';
+  const payload = {
+    notificationId: notification.notificationId,
+    audience: isAdminNotif ? 'admin' : 'customer',
+    targetUid: notification.customerUid,
+    title: notification.title,
+  };
+  await broadcastEventToSupabaseChannel('notification:created', payload);
+}
+
+export async function relaySiteStatsBroadcast(content: any) {
+  if (!content || typeof content !== 'object') return;
+  await broadcastEventToSupabaseChannel('stats:updated', content);
+}
+
+export function subscribeSiteStatsUpdates(onStats: (content: any) => void): () => void {
+  if (typeof onStats === 'function') {
+    statsSubscribers.add(onStats);
+  }
+  startRealtimeNotifications();
+
+  if (authStateInitialized) {
+    void connectLocalWebSocket();
+    void connectSupabaseRealtimeChannel();
+  }
+
+  return () => {
+    if (typeof onStats === 'function') {
+      statsSubscribers.delete(onStats);
+    }
+  };
+}
+
+export function startRealtimeNotifications(onNotification?: (event: RealtimeNotificationEvent) => void): () => void {
+  if (onNotification) {
+    realtimeSubscribers.add(onNotification);
+  }
+  ensureAudioUnlocked();
+
+  if (!realtimeStarted && typeof window !== 'undefined') {
+    realtimeStarted = true;
+
+    window.addEventListener('focus', () => {
+      if (realtimeActiveUser) void syncServerNotifications(false);
+    });
+    window.addEventListener('online', () => {
+      if (realtimeActiveUser || statsSubscribers.size > 0) {
+        void connectLocalWebSocket();
+        void connectSupabaseRealtimeChannel();
+      }
+      if (realtimeActiveUser) {
+        void syncServerNotifications(false);
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && realtimeActiveUser) {
+        void syncServerNotifications(false);
+      }
+    });
+
+    void subscribeAuth(async (user) => {
+      authStateInitialized = true;
+      realtimeActiveUser = user;
+      if (!user) {
+        realtimeIsAdmin = false;
+        cleanupRealtimeConnections();
+        if (statsSubscribers.size > 0) {
+          await connectLocalWebSocket();
+          await connectSupabaseRealtimeChannel();
+        }
+        return;
+      }
+
+      realtimeIsAdmin = await checkIsAdmin(user).catch(() => false);
+      if (realtimeIsAdmin) {
+        realtimeIsAdmin = await verifyAdminViaApi().catch(() => false);
+      }
+
+      await syncServerNotifications(true);
+      await connectLocalWebSocket();
+      await connectSupabaseRealtimeChannel();
+    });
+  }
+
+  return () => {
+    if (onNotification) {
+      realtimeSubscribers.delete(onNotification);
+    }
+  };
+}
+
+export function getCurrentAuthUser(): AuthUser | null {
+  return realtimeActiveUser;
+}

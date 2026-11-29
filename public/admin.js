@@ -9,7 +9,15 @@ import {
   verifyAdminViaApi,
   PACKAGE_STATUS_PROGRESS,
   formatTimestamp,
-} from '/supabase-client.js?v=20261129c';
+  startRealtimeNotifications,
+  isNotificationSoundEnabled,
+  setNotificationSoundEnabled,
+  relayRealtimeBroadcast,
+  relaySiteStatsBroadcast,
+  subscribeSiteStatsUpdates,
+  adminMarkNotificationRead,
+  adminMarkAllNotificationsRead,
+} from '/supabase-client.js?v=20261129e';
 
 const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -46,6 +54,10 @@ let allQuotes = [];
 let allCustomers = [];
 let allWarehouses = [];
 let allPackages = [];
+let allNotifications = [];
+const adminNotifBox = document.getElementById('admin-notif-box');
+const adminNotifListEl = document.getElementById('admin-notif-list');
+const adminNotifUnreadCountEl = document.getElementById('adm-notif-unread-count');
 let editingShipmentIsNew = false;
 let editingWarehouseIsNew = false;
 let editingPackageIsNew = false;
@@ -117,6 +129,13 @@ async function adminApiFetch(action, options = {}) {
 
   if (!resp.ok || !data?.ok) {
     throw new Error((data && data.error) || 'Admin request failed');
+  }
+
+  if (data.notification) {
+    void relayRealtimeBroadcast(data.notification);
+  }
+  if (data.siteContent) {
+    void relaySiteStatsBroadcast(data.siteContent);
   }
 
   return data;
@@ -1096,6 +1115,87 @@ document.getElementById('adm-pkg-wh-filter')?.addEventListener('change', renderP
 document.getElementById('adm-quote-filter')?.addEventListener('change', renderQuotes);
 document.getElementById('adm-cust-search')?.addEventListener('input', renderCustomers);
 
+function renderAdminNotifications() {
+  if (!adminNotifBox || !adminNotifListEl) return;
+  const unread = allNotifications.filter((n) => !n.read);
+  if (adminNotifUnreadCountEl) adminNotifUnreadCountEl.textContent = String(unread.length);
+
+  if (unread.length === 0) {
+    adminNotifBox.hidden = true;
+    return;
+  }
+
+  const visible = unread.slice(0, 6);
+  adminNotifBox.hidden = false;
+  adminNotifBox.style.removeProperty('display');
+  adminNotifListEl.innerHTML = visible
+    .map(
+      (n) => `
+      <div class="notif-item unread">
+        <div>
+          <strong style="color:var(--navy)">${esc(n.title)}</strong>
+          <div style="color:var(--muted);margin-top:2px">${esc(n.message)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px">${esc(formatTimestamp(n.createdAt))}</div>
+        </div>
+        <div class="actions" style="flex-shrink:0">
+          <button type="button" class="btn sm outline" data-adm-open-notif="${esc(n.packageCode || '')}" data-adm-notif-id="${esc(n.notificationId)}">View</button>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  adminNotifListEl.querySelectorAll('[data-adm-open-notif]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const refCode = btn.getAttribute('data-adm-open-notif') || '';
+      const notifId = btn.getAttribute('data-adm-notif-id');
+      if (notifId) {
+        try {
+          await adminMarkNotificationRead(notifId);
+          allNotifications = allNotifications.map((n) =>
+            n.notificationId === notifId ? { ...n, read: true } : n
+          );
+          renderAdminNotifications();
+        } catch {
+          // Non-blocking
+        }
+      }
+      if (refCode.startsWith('Q-')) {
+        document.querySelector('[data-admin-tab="quotes"]')?.click();
+        const foundQuote = allQuotes.find((q) => q.referenceId === refCode);
+        if (foundQuote) openQuoteModal(foundQuote);
+        return;
+      }
+      if (refCode.startsWith('PKG-')) {
+        document.querySelector('[data-admin-tab="packages"]')?.click();
+        const foundPkg = allPackages.find((p) => p.packageCode === refCode);
+        if (foundPkg) openPackageModal(foundPkg, false);
+        return;
+      }
+      if (refCode === 'customers') {
+        document.querySelector('[data-admin-tab="customers"]')?.click();
+        return;
+      }
+      if (refCode) {
+        document.querySelector('[data-admin-tab="shipments"]')?.click();
+        const foundShip = allShipments.find((s) => s.trackingNumber === refCode);
+        if (foundShip) openShipmentModal(foundShip, false);
+      }
+    });
+  });
+}
+
+document.getElementById('adm-mark-all-notifs-btn')?.addEventListener('click', async () => {
+  const unreadIds = allNotifications.filter((n) => !n.read).map((n) => n.notificationId);
+  if (!unreadIds.length) return;
+  try {
+    await adminMarkAllNotificationsRead(unreadIds);
+    allNotifications = allNotifications.map((n) => ({ ...n, read: true }));
+    renderAdminNotifications();
+  } catch (err) {
+    showMsg(adminMsg, err?.message || 'Could not update notifications.', 'err');
+  }
+});
+
 async function loadAdminWorkspace() {
   try {
     const data = await adminApiFetch('overview');
@@ -1105,6 +1205,7 @@ async function loadAdminWorkspace() {
     allCustomers = data.customers || [];
     allWarehouses = data.warehouses || [];
     allPackages = data.packages || [];
+    allNotifications = data.notifications || [];
     const content = data.siteContent || null;
 
     const pendingQuotes = allQuotes.filter((q) => q.status === 'New' || q.status === 'Reviewed').length;
@@ -1127,6 +1228,7 @@ async function loadAdminWorkspace() {
       if (content.statSupport) document.getElementById('cms-stat-support').value = content.statSupport;
     }
 
+    renderAdminNotifications();
     renderShipments();
     renderWarehouses();
     renderPackages();
@@ -1136,6 +1238,34 @@ async function loadAdminWorkspace() {
     showMsg(adminMsg, err?.message || 'Error loading admin data.', 'err');
   }
 }
+
+const adminSoundToggleBtn = document.getElementById('admin-sound-toggle');
+function syncAdminSoundToggleUi() {
+  if (!adminSoundToggleBtn) return;
+  const enabled = isNotificationSoundEnabled();
+  adminSoundToggleBtn.textContent = enabled ? 'Sound Alerts: On' : 'Sound Alerts: Off';
+  adminSoundToggleBtn.setAttribute('aria-pressed', String(enabled));
+}
+syncAdminSoundToggleUi();
+adminSoundToggleBtn?.addEventListener('click', () => {
+  const next = !isNotificationSoundEnabled();
+  setNotificationSoundEnabled(next, 'admin');
+  syncAdminSoundToggleUi();
+});
+
+startRealtimeNotifications((event) => {
+  if (event.audience === 'admin' && activeAdmin) {
+    void loadAdminWorkspace();
+  }
+});
+
+subscribeSiteStatsUpdates((content) => {
+  if (!content || !activeAdmin) return;
+  if (content.statShipments) document.getElementById('cms-stat-shipments').value = content.statShipments;
+  if (content.statCountries) document.getElementById('cms-stat-countries').value = content.statCountries;
+  if (content.statOnTime) document.getElementById('cms-stat-ontime').value = content.statOnTime;
+  if (content.statSupport) document.getElementById('cms-stat-support').value = content.statSupport;
+});
 
 subscribeAuth(async (user) => {
   activeAdmin = user;
@@ -1150,6 +1280,8 @@ subscribeAuth(async (user) => {
     allCustomers = [];
     allWarehouses = [];
     allPackages = [];
+    allNotifications = [];
+    renderAdminNotifications();
     if (authView) {
       authView.hidden = false;
       authView.style.removeProperty('display');

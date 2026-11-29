@@ -20,7 +20,10 @@ import {
   markAllNotificationsRead,
   generateCustomerCode,
   formatTimestamp,
-} from '/supabase-client.js?v=20261129c';
+  startRealtimeNotifications,
+  isNotificationSoundEnabled,
+  setNotificationSoundEnabled,
+} from '/supabase-client.js?v=20261129e';
 
 const SAFE_PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
@@ -526,18 +529,14 @@ function renderNotifications() {
   const unread = cachedNotifications.filter((n) => !n.read);
   if (notifUnreadCountEl) notifUnreadCountEl.textContent = String(unread.length);
 
-  if (unread.length === 0 && cachedNotifications.length === 0) {
+  if (unread.length === 0) {
     notifBox.hidden = true;
     return;
   }
 
-  const visible = unread.length > 0 ? unread.slice(0, 6) : [];
-  if (visible.length === 0) {
-    notifBox.hidden = true;
-    return;
-  }
-
+  const visible = unread.slice(0, 6);
   notifBox.hidden = false;
+  notifBox.style.removeProperty('display');
   notifListEl.innerHTML = visible
     .map(
       (n) => `
@@ -548,7 +547,7 @@ function renderNotifications() {
           <div style="font-size:12px;color:var(--muted);margin-top:4px">${esc(formatTimestamp(n.createdAt))}</div>
         </div>
         <div class="actions" style="flex-shrink:0">
-          <button type="button" class="btn sm outline" data-open-notif-pkg="${esc(n.packageCode)}" data-notif-id="${esc(n.notificationId)}">View</button>
+          <button type="button" class="btn sm outline" data-open-notif-pkg="${esc(n.packageCode || '')}" data-notif-id="${esc(n.notificationId)}">View</button>
         </div>
       </div>`
     )
@@ -556,7 +555,7 @@ function renderNotifications() {
 
   notifListEl.querySelectorAll('[data-open-notif-pkg]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const pkgCode = btn.getAttribute('data-open-notif-pkg');
+      const refCode = btn.getAttribute('data-open-notif-pkg') || '';
       const notifId = btn.getAttribute('data-notif-id');
       if (notifId) {
         try {
@@ -569,11 +568,22 @@ function renderNotifications() {
           // Non-blocking
         }
       }
-      const pkg = cachedPackages.find((p) => p.packageCode === pkgCode);
+      const pkg = cachedPackages.find((p) => p.packageCode === refCode);
       if (pkg) {
         openPackageModal(pkg);
-      } else {
-        window.location.href = `/tracking?ref=${encodeURIComponent(pkgCode || '')}`;
+        return;
+      }
+      const ship = cachedShipments.find((s) => s.trackingNumber === refCode);
+      if (ship) {
+        openDetailModal(ship);
+        return;
+      }
+      if (refCode.startsWith('Q-')) {
+        document.querySelector('[data-portal-tab="quotes"]')?.click();
+        return;
+      }
+      if (refCode) {
+        window.location.href = `/tracking?ref=${encodeURIComponent(refCode)}`;
       }
     });
   });
@@ -872,6 +882,26 @@ async function loadDashboardData() {
     showMessage(portalMsg, err?.message || 'Unable to load portal data. Please refresh.', 'err');
   }
 }
+
+const portalSoundToggleBtn = document.getElementById('portal-sound-toggle');
+function syncPortalSoundToggleUi() {
+  if (!portalSoundToggleBtn) return;
+  const enabled = isNotificationSoundEnabled();
+  portalSoundToggleBtn.textContent = enabled ? 'Sound Alerts: On' : 'Sound Alerts: Off';
+  portalSoundToggleBtn.setAttribute('aria-pressed', String(enabled));
+}
+syncPortalSoundToggleUi();
+portalSoundToggleBtn?.addEventListener('click', () => {
+  const next = !isNotificationSoundEnabled();
+  setNotificationSoundEnabled(next, 'customer');
+  syncPortalSoundToggleUi();
+});
+
+startRealtimeNotifications((event) => {
+  if (event.audience === 'customer' && activeUser) {
+    void loadDashboardData();
+  }
+});
 
 subscribeAuth(async (user) => {
   activeUser = user;

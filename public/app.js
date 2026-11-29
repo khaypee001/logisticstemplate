@@ -71,12 +71,172 @@
     });
   });
 
-  // Load Firebase client module dynamically if available
+  // Load Supabase client module dynamically and initialize site-wide real-time notifications
   let fb = null;
   try {
-    fb = await import('/supabase-client.js?v=20261129c');
+    fb = await import('/supabase-client.js?v=20261129e');
+    if (fb && typeof fb.startRealtimeNotifications === 'function') {
+      fb.startRealtimeNotifications();
+    }
   } catch {
     fb = null;
+  }
+
+  // Operational reach counting animation + live delivery auto-updates
+  const statElements = [
+    document.getElementById('cms-stat-shipments'),
+    document.getElementById('cms-stat-countries'),
+    document.getElementById('cms-stat-ontime'),
+    document.getElementById('cms-stat-support'),
+  ].filter(Boolean);
+
+  function parseMetricValue(raw) {
+    const str = String(raw ?? '').trim();
+    const match = str.match(/^([^\d-]*)(-?[\d,]+(?:\.\d+)?)(.*)$/);
+    if (!match) return null;
+    const prefix = match[1] || '';
+    const numStr = match[2];
+    const suffix = match[3] || '';
+    const num = Number(numStr.replace(/,/g, ''));
+    if (Number.isNaN(num)) return null;
+    const dotIdx = numStr.indexOf('.');
+    const decimals = dotIdx >= 0 ? numStr.length - dotIdx - 1 : 0;
+    const useCommas = numStr.includes(',') || (Math.abs(num) >= 1000 && !/^(k|\/)/i.test(suffix));
+    return { raw: str, prefix, num, decimals, useCommas, suffix };
+  }
+
+  function formatMetricNumber(val, meta) {
+    const rounded = meta.decimals > 0 ? Number(val.toFixed(meta.decimals)) : Math.round(val);
+    let formatted;
+    if (meta.useCommas) {
+      formatted = rounded.toLocaleString('en-US', {
+        minimumFractionDigits: meta.decimals,
+        maximumFractionDigits: meta.decimals,
+      });
+    } else if (meta.decimals > 0) {
+      formatted = rounded.toFixed(meta.decimals);
+    } else {
+      formatted = String(rounded);
+    }
+    return `${meta.prefix}${formatted}${meta.suffix}`;
+  }
+
+  const statAnimations = new WeakMap();
+  const statTargets = new WeakMap();
+  let statsRevealed = false;
+
+  function animateStatElement(el, targetRaw, { fromCurrent = false, duration = 1400 } = {}) {
+    if (!el) return;
+    const strTarget = String(targetRaw ?? '').trim();
+    if (!strTarget) return;
+    statTargets.set(el, strTarget);
+
+    const prevRaf = statAnimations.get(el);
+    if (prevRaf) cancelAnimationFrame(prevRaf);
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const targetMeta = parseMetricValue(strTarget);
+    if (!targetMeta || reducedMotion) {
+      el.textContent = strTarget;
+      return;
+    }
+
+    let startVal = 0;
+    if (fromCurrent) {
+      const currentMeta = parseMetricValue(el.textContent);
+      if (currentMeta) startVal = currentMeta.num;
+    }
+
+    if (Math.abs(targetMeta.num - startVal) < 1e-9) {
+      el.textContent = strTarget;
+      return;
+    }
+
+    const startTime = performance.now();
+    const step = (now) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const current = startVal + (targetMeta.num - startVal) * eased;
+      if (t >= 1) {
+        el.textContent = strTarget;
+        statAnimations.delete(el);
+        return;
+      }
+      el.textContent = formatMetricNumber(current, targetMeta);
+      statAnimations.set(el, requestAnimationFrame(step));
+    };
+
+    if (!fromCurrent) {
+      el.textContent = formatMetricNumber(0, targetMeta);
+    }
+    statAnimations.set(el, requestAnimationFrame(step));
+  }
+
+  function applySiteContentStats(content, isLiveUpdate = false) {
+    if (!content) return;
+    const statMap = {
+      'cms-stat-shipments': content.statShipments,
+      'cms-stat-countries': content.statCountries,
+      'cms-stat-ontime': content.statOnTime,
+      'cms-stat-support': content.statSupport,
+    };
+    Object.entries(statMap).forEach(([id, val]) => {
+      const el = document.getElementById(id);
+      if (!el || !val) return;
+      const cleanVal = String(val).trim();
+      if (!cleanVal) return;
+      const prevTarget = statTargets.get(el) || el.textContent.trim();
+      statTargets.set(el, cleanVal);
+      if (statsRevealed) {
+        if (cleanVal !== el.textContent.trim() || isLiveUpdate) {
+          animateStatElement(el, cleanVal, { fromCurrent: true, duration: isLiveUpdate ? 750 : 900 });
+        }
+      } else if (prevTarget !== cleanVal) {
+        el.textContent = cleanVal;
+      }
+    });
+  }
+
+  if (statElements.length > 0) {
+    statElements.forEach((el) => {
+      statTargets.set(el, el.textContent.trim());
+    });
+
+    const statsGrid = document.querySelector('.stats-grid') || statElements[0];
+    const triggerInitialStatsCount = () => {
+      if (statsRevealed) return;
+      statsRevealed = true;
+      statElements.forEach((el, idx) => {
+        const target = statTargets.get(el) || el.textContent.trim();
+        animateStatElement(el, target, { fromCurrent: false, duration: 1250 + idx * 140 });
+      });
+    };
+
+    if ('IntersectionObserver' in window && statsGrid) {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            observer.disconnect();
+            triggerInitialStatsCount();
+          }
+        },
+        { threshold: 0.15 }
+      );
+      observer.observe(statsGrid);
+    } else {
+      triggerInitialStatsCount();
+    }
+
+    if (fb && typeof fb.subscribeSiteStatsUpdates === 'function') {
+      fb.subscribeSiteStatsUpdates((updatedContent) => {
+        applySiteContentStats(updatedContent, true);
+      });
+    }
   }
 
   // Hydrate Admin-managed siteContent on Homepage
@@ -84,7 +244,7 @@
   const heroAccentEl = document.getElementById('cms-hero-accent');
   const heroSubEl = document.getElementById('cms-hero-sub');
   const announceBar = document.getElementById('cms-announce');
-  if (fb && (heroPrefixEl || announceBar)) {
+  if (fb && (heroPrefixEl || announceBar || statElements.length > 0)) {
     try {
       const content = await fb.loadSiteContent();
       if (content) {
@@ -105,16 +265,7 @@
             announceBar.hidden = true;
           }
         }
-        const statMap = {
-          'cms-stat-shipments': content.statShipments,
-          'cms-stat-countries': content.statCountries,
-          'cms-stat-ontime': content.statOnTime,
-          'cms-stat-support': content.statSupport,
-        };
-        Object.entries(statMap).forEach(([id, val]) => {
-          const el = document.getElementById(id);
-          if (el && val) el.textContent = val;
-        });
+        applySiteContentStats(content, false);
       }
     } catch {
       // Keep default copy if offline or uninitialized
@@ -264,9 +415,11 @@
       statusBox.className = 'msg';
       statusBox.textContent = '';
 
+      const currentUser = fb && typeof fb.getCurrentAuthUser === 'function' ? fb.getCurrentAuthUser() : null;
       const referenceId = 'Q-' + Date.now().toString(36).toUpperCase().slice(-6);
       const payload = {
         referenceId,
+        customerUid: currentUser?.uid || '',
         name: val('nm'),
         email: val('em'),
         company: val('co'),
@@ -279,49 +432,27 @@
         website: hp,
       };
 
-      let firestoreSaved = false;
-      if (fb) {
-        try {
-          await fb.submitQuoteToFirestore(payload);
-          firestoreSaved = true;
-        } catch {
-          firestoreSaved = false;
-        }
-      }
-
       try {
-        const resp = await fetch('/api/quote', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...payload,
-            skipFirestorePersist: firestoreSaved,
-          }),
-        });
-        const result = await resp.json();
-        if (!resp.ok || !result.ok) {
-          if (firestoreSaved) {
-            statusBox.className = 'msg ok';
-            statusBox.textContent = `Quote request ${referenceId} saved. Our desk replies within one business day.`;
-            cf.reset();
-            return;
+        let result;
+        if (fb && typeof fb.submitQuoteToFirestore === 'function') {
+          result = await fb.submitQuoteToFirestore(payload);
+        } else {
+          const resp = await fetch('/api/quote', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          result = await resp.json();
+          if (!resp.ok || !result.ok) {
+            throw new Error((result && result.error) || 'Please check your details and try again.');
           }
-          statusBox.className = 'msg err';
-          statusBox.textContent = (result && result.error) || 'Please check your details and try again.';
-          return;
         }
         statusBox.className = 'msg ok';
-        statusBox.textContent = result.message;
+        statusBox.textContent = result.message || `Quote request ${referenceId} received.`;
         cf.reset();
-      } catch {
-        if (firestoreSaved) {
-          statusBox.className = 'msg ok';
-          statusBox.textContent = `Quote request ${referenceId} saved. Our desk replies within one business day.`;
-          cf.reset();
-        } else {
-          statusBox.className = 'msg err';
-          statusBox.textContent = 'Connection error. Please try again or reach us on WhatsApp.';
-        }
+      } catch (err) {
+        statusBox.className = 'msg err';
+        statusBox.textContent = err?.message || 'Connection error. Please try again or reach us on WhatsApp.';
       } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Send message';

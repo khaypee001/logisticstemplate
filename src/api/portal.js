@@ -3,6 +3,15 @@ import { eq, and, desc, inArray } from 'drizzle-orm';
 import { db, schema } from '../db/index.ts';
 import { verifySupabaseToken, createLocalAuthToken, getSupabaseCredentials } from '../lib/supabase-admin.ts';
 import { getOrCreateUser, generateCustomerCode } from '../db/users.ts';
+import { createAndBroadcastNotification } from '../lib/realtime-hub.ts';
+import {
+  computeItemFeeCents,
+  computeServiceFeeCents,
+  formatMoneyCents,
+  generateInvoiceNumber,
+  generateTestPaymentReference,
+  normalizeCurrency,
+} from '../lib/billing.ts';
 
 if (!globalThis._swiftmoveAuthAccounts) {
   globalThis._swiftmoveAuthAccounts = new Map();
@@ -274,7 +283,14 @@ export default async function handler(req, res) {
         })
         .returning();
 
-      return res.status(200).json({ ok: true, shipment: created[0] });
+      const adminNotification = await createAndBroadcastNotification({
+        customerUid: '__ADMIN__',
+        title: `New Shipment Request ${trackingNumber}`,
+        message: `${profile?.displayName || user.email} requested ${body.mode || 'Freight'} (${body.origin || 'Origin'} → ${body.destination || 'Destination'}).`,
+        packageCode: trackingNumber,
+      });
+
+      return res.status(200).json({ ok: true, shipment: created[0], adminNotification });
     }
 
     if (req.method === 'GET' && action === 'quotes') {
@@ -341,7 +357,14 @@ export default async function handler(req, res) {
         })
         .returning();
 
-      return res.status(200).json({ ok: true, pkg: created[0] });
+      const adminNotification = await createAndBroadcastNotification({
+        customerUid: '__ADMIN__',
+        title: `New Package Pre-Alert ${packageCode}`,
+        message: `${profile?.displayName || user.email} (${profile?.customerCode || generateCustomerCode(user.uid)}) registered parcel at ${wh?.name || 'Warehouse'}.`,
+        packageCode,
+      });
+
+      return res.status(200).json({ ok: true, pkg: created[0], adminNotification });
     }
 
     if (req.method === 'GET' && action === 'notifications') {
@@ -385,6 +408,164 @@ export default async function handler(req, res) {
           );
       }
       return res.status(200).json({ ok: true });
+    }
+
+    if (req.method === 'GET' && action === 'invoices') {
+      const list = await db
+        .select()
+        .from(schema.invoices)
+        .where(eq(schema.invoices.customerUid, user.uid))
+        .orderBy(desc(schema.invoices.createdAt));
+      return res.status(200).json({ ok: true, invoices: list });
+    }
+
+    if (req.method === 'POST' && action === 'submit-pickup-payment') {
+      const body = req.body || {};
+      const requestedItems = Array.isArray(body.items) ? body.items : [];
+      if (requestedItems.length === 0 || requestedItems.length > 25) {
+        return res.status(400).json({ ok: false, error: 'Select between 1 and 25 items to pay for pickup.' });
+      }
+
+      const [profile, ownedPackages, ownedShipments, existingInvoices] = await Promise.all([
+        getOrCreateUser(user.uid, user.email, user.name),
+        db.select().from(schema.packages).where(eq(schema.packages.customerUid, user.uid)),
+        db.select().from(schema.shipments).where(eq(schema.shipments.customerUid, user.uid)),
+        db.select().from(schema.invoices).where(eq(schema.invoices.customerUid, user.uid)),
+      ]);
+
+      const pkgMap = new Map(ownedPackages.map((p) => [String(p.packageCode).toUpperCase(), p]));
+      const shipMap = new Map(ownedShipments.map((s) => [String(s.trackingNumber).toUpperCase(), s]));
+
+      const activeCoveredCodes = new Set();
+      for (const inv of existingInvoices) {
+        if (inv.status === 'Rejected') continue;
+        for (const code of Array.isArray(inv.itemCodes) ? inv.itemCodes : []) {
+          activeCoveredCodes.add(String(code).toUpperCase());
+        }
+      }
+
+      const lineItems = [];
+      const seenCodes = new Set();
+      let invoiceCurrency = '';
+
+      for (const entry of requestedItems) {
+        const type = entry?.type === 'shipment' ? 'shipment' : 'package';
+        const code = String(entry?.code || '').trim().toUpperCase();
+        if (!code || seenCodes.has(code)) continue;
+        seenCodes.add(code);
+
+        if (activeCoveredCodes.has(code)) {
+          return res.status(409).json({
+            ok: false,
+            error: `Item ${code} already has an active or confirmed payment.`,
+          });
+        }
+
+        const record = type === 'shipment' ? shipMap.get(code) : pkgMap.get(code);
+        if (!record) {
+          return res.status(404).json({
+            ok: false,
+            error: `Item ${code} was not found in your account.`,
+          });
+        }
+
+        const rowCurrency = normalizeCurrency(record.feeCurrency || 'GHS');
+        if (!invoiceCurrency) invoiceCurrency = rowCurrency;
+
+        const amountCents = computeItemFeeCents({
+          feeCents: record.feeCents,
+          weightKg: record.weightKg,
+          itemType: type,
+        });
+
+        const descText =
+          type === 'shipment'
+            ? `${record.cargoDescription || 'Freight Shipment'} (${record.origin || 'Origin'} → ${record.destination || 'Destination'})`
+            : `${record.description || 'Warehouse Parcel'}${record.warehouseName ? ` · ${record.warehouseName}` : ''}`;
+
+        lineItems.push({
+          code,
+          itemType: type,
+          description: String(descText).slice(0, 220),
+          weightKg: Number(record.weightKg) || 0,
+          amountCents,
+        });
+      }
+
+      if (lineItems.length === 0) {
+        return res.status(400).json({ ok: false, error: 'No valid unpaid items were selected.' });
+      }
+
+      const currency = invoiceCurrency || 'GHS';
+      const subtotalCents = lineItems.reduce((sum, item) => sum + item.amountCents, 0);
+      const serviceFeeCents = computeServiceFeeCents(subtotalCents);
+      const totalCents = subtotalCents + serviceFeeCents;
+      const itemCodes = lineItems.map((i) => i.code);
+
+      const customerPhone = String(body.customerPhone || profile?.phone || '').trim().slice(0, 40);
+      if (customerPhone && !profile?.phone) {
+        try {
+          await db
+            .update(schema.users)
+            .set({ phone: customerPhone, updatedAt: new Date() })
+            .where(eq(schema.users.uid, user.uid));
+        } catch {}
+      }
+
+      const allowedMethods = new Set([
+        'Mobile Money (MTN / Telecel · Test Mode)',
+        'Debit / Credit Card (Test Mode)',
+        'Bank Transfer (Test Mode)',
+        'Cash at Pickup Counter (Pre-Logged)',
+      ]);
+      const rawMethod = String(body.paymentMethod || '').trim().slice(0, 80);
+      const paymentMethod = allowedMethods.has(rawMethod)
+        ? rawMethod
+        : 'Mobile Money (MTN / Telecel · Test Mode)';
+
+      const pickupSchedule = String(body.pickupSchedule || 'Next Available Pickup Window').trim().slice(0, 120);
+      const pickupNotes = String(body.pickupNotes || '').trim().slice(0, 400);
+      const invoiceNumber = generateInvoiceNumber();
+      const paymentReference = generateTestPaymentReference();
+
+      const inserted = await db
+        .insert(schema.invoices)
+        .values({
+          invoiceNumber,
+          paymentReference,
+          customerUid: user.uid,
+          customerCode: profile?.customerCode || generateCustomerCode(user.uid),
+          customerName: profile?.displayName || user.name || 'Customer',
+          customerEmail: user.email || profile?.email || '',
+          customerPhone,
+          itemType: lineItems.length > 1 ? 'pickup_bundle' : lineItems[0].itemType,
+          itemCodes,
+          lineItems,
+          subtotalCents,
+          serviceFeeCents,
+          totalCents,
+          currency,
+          paymentProvider: 'test_mode',
+          paymentMethod,
+          pickupSchedule,
+          pickupNotes,
+          status: 'Pending Admin Confirmation',
+          confirmedBy: null,
+          confirmedAt: null,
+          paidAt: new Date(),
+        })
+        .returning();
+
+      const invoice = inserted[0];
+
+      const adminNotification = await createAndBroadcastNotification({
+        customerUid: '__ADMIN__',
+        title: `Pickup Payment Pending Confirmation (${invoiceNumber})`,
+        message: `${profile?.displayName || user.email} submitted ${formatMoneyCents(totalCents, currency)} (${paymentMethod}) for ${itemCodes.join(', ')}. Ref: ${paymentReference}.`,
+        packageCode: invoiceNumber,
+      });
+
+      return res.status(200).json({ ok: true, invoice, adminNotification });
     }
 
     return res.status(400).json({ ok: false, error: `Unknown action: ${action}` });

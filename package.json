@@ -9,14 +9,15 @@
   "scripts": {
     "dev": "npm run build && node server.js",
     "start": "node server.js",
-    "build": "esbuild src/supabase-client.ts --bundle --format=esm --minify --outfile=public/supabase-client.js && esbuild src/api/admin.js src/api/portal.js src/api/quote.js src/api/track.js --bundle --platform=node --format=esm --packages=external --outdir=api && node --check server.js api/quote.js api/track.js api/health.js api/config.js api/admin.js api/portal.js",
-    "lint": "tsc --noEmit && node --check server.js api/quote.js api/track.js api/health.js api/config.js api/admin.js api/portal.js public/app.js public/portal.js public/admin.js"
+    "build": "esbuild src/supabase-client.ts --bundle --format=esm --minify --outfile=public/supabase-client.js && esbuild src/lib/realtime-hub.ts --bundle --platform=node --format=esm --packages=external --outfile=lib/realtime-hub.js && esbuild src/api/admin.js src/api/portal.js src/api/quote.js src/api/track.js --bundle --platform=node --format=esm --packages=external --outdir=api && node --check server.js lib/realtime-hub.js api/quote.js api/track.js api/health.js api/config.js api/admin.js api/portal.js",
+    "lint": "tsc --noEmit && node --check server.js lib/realtime-hub.js api/quote.js api/track.js api/health.js api/config.js api/admin.js api/portal.js public/app.js public/portal.js public/admin.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
     "@types/dotenv": "^6.1.1",
     "@types/express": "^5.0.6",
     "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",
     "drizzle-orm": "^0.45.4",
@@ -24,6 +25,7 @@
     "eslint": "^10.16.0",
     "express": "^4.21.2",
     "pg": "^8.23.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "ws": "^8.23.1"
   }
 }

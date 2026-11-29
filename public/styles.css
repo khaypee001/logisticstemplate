@@ -1738,10 +1738,123 @@ footer {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bar2 i, .btn, .sol-card, .circle-arrow, a.card.link, .fab.wa {
+  .bar2 i, .btn, .sol-card, .circle-arrow, a.card.link, .fab.wa, .sm-toast {
     transition: none;
+    animation: none;
   }
   .btn:hover:not(:disabled), .sol-card:hover, a.card.link:hover, .fab.wa:hover {
     transform: none;
   }
 }
+
+/* Real-Time Floating Toast Notifications */
+.sm-toast-stack {
+  position: fixed;
+  top: 88px;
+  right: 18px;
+  z-index: 95;
+  display: grid;
+  gap: 10px;
+  width: min(390px, calc(100vw - 36px));
+  pointer-events: none;
+}
+
+.sm-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--orange);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: var(--shadow-lg);
+  animation: smToastIn 0.22s ease-out;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.sm-toast.sm-toast-admin {
+  border-left-color: var(--navy);
+}
+
+.sm-toast.sm-toast-out {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.sm-toast-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.sm-toast-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--orange);
+  margin-bottom: 2px;
+}
+
+.sm-toast.sm-toast-admin .sm-toast-kicker {
+  color: var(--navy);
+}
+
+.sm-toast-title {
+  display: block;
+  font-size: 14.5px;
+  color: var(--navy);
+  line-height: 1.3;
+  margin-bottom: 3px;
+}
+
+.sm-toast-msg {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sm-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sm-toast-close {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font: 700 17px/1 var(--f);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.sm-toast-close:hover {
+  background: var(--navy);
+  color: #fff;
+  border-color: var(--navy);
+}
+
+@keyframes smToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+

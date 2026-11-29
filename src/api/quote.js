@@ -1,4 +1,5 @@
 import { db, schema } from '../db/index.ts';
+import { createAndBroadcastNotification } from '../lib/realtime-hub.ts';
 
 const ALLOWED_SERVICES = new Set([
   'Air Freight',
@@ -234,11 +235,19 @@ export default async function handler(req, res) {
     }
   }
 
+  const adminNotification = await createAndBroadcastNotification({
+    customerUid: '__ADMIN__',
+    title: `New Quote Request ${referenceId}`,
+    message: `${name} (${email}) requested ${service}${origin || destination ? ` · ${origin || '—'} → ${destination || '—'}` : ''}.`,
+    packageCode: referenceId,
+  });
+
   return res.status(200).json({
     ok: true,
     referenceId,
     persisted,
     deliveredVia,
+    adminNotification,
     message: `Quote request ${referenceId} received. Our desk replies within one business day.`,
   });
 }
