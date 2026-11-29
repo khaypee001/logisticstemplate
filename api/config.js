@@ -1,11 +1,6 @@
 import 'dotenv/config';
 
-export default function handler(req, res) {
-  if (req.method !== 'GET') {
-    res.setHeader('Allow', 'GET');
-    return res.status(405).json({ ok: false, error: 'Method not allowed' });
-  }
-
+export function getSupabaseCredentials() {
   const rawUrl = (
     process.env.SUPABASE_URL ||
     process.env.VITE_SUPABASE_URL ||
@@ -24,9 +19,22 @@ export default function handler(req, res) {
     ''
   ).trim();
 
-  // Strip placeholder values so clients never receive or generate placeholder URLs
-  const supabaseUrl = rawUrl.includes('placeholder.supabase.co') ? '' : rawUrl;
-  const supabaseAnonKey = rawKey === 'placeholder-key' ? '' : rawKey;
+  // Strip placeholder values so clients never receive or generate invalid config
+  const url =
+    rawUrl.includes('placeholder.supabase.co') || rawUrl === 'SUPABASE_URL' ? '' : rawUrl;
+  const anonKey =
+    rawKey === 'placeholder-key' || rawKey === 'SUPABASE_ANON_KEY' ? '' : rawKey;
+
+  return { url, anonKey };
+}
+
+export default function handler(req, res) {
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', 'GET');
+    return res.status(405).json({ ok: false, error: 'Method not allowed' });
+  }
+
+  const { url: supabaseUrl, anonKey: supabaseAnonKey } = getSupabaseCredentials();
 
   res.setHeader('Cache-Control', 'no-store');
   if (req.query?.format === 'js') {

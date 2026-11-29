@@ -35,8 +35,8 @@ export function getSupabaseCredentials() {
   ).trim();
 
   return {
-    url: rawUrl.includes('placeholder.supabase.co') ? '' : rawUrl,
-    anonKey: rawKey === 'placeholder-key' ? '' : rawKey,
+    url: rawUrl.includes('placeholder.supabase.co') || rawUrl === 'SUPABASE_URL' ? '' : rawUrl,
+    anonKey: rawKey === 'placeholder-key' || rawKey === 'SUPABASE_ANON_KEY' ? '' : rawKey,
   };
 }
 

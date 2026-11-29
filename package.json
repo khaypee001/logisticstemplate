@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "npm run build && node server.js",
     "start": "node server.js",
-    "build": "esbuild src/supabase-client.ts --bundle --format=esm --minify --outfile=public/supabase-client.js && node --check server.js api/quote.js api/track.js api/health.js api/config.js api/admin.js api/portal.js",
+    "build": "esbuild src/supabase-client.ts --bundle --format=esm --minify --outfile=public/supabase-client.js && esbuild src/api/admin.js src/api/portal.js src/api/quote.js src/api/track.js --bundle --platform=node --format=esm --packages=external --outdir=api && node --check server.js api/quote.js api/track.js api/health.js api/config.js api/admin.js api/portal.js",
     "lint": "tsc --noEmit && node --check server.js api/quote.js api/track.js api/health.js api/config.js api/admin.js api/portal.js public/app.js public/portal.js public/admin.js"
   },
   "dependencies": {
